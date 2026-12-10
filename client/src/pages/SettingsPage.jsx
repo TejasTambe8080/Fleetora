@@ -21,6 +21,8 @@ export default function SettingsPage({ user, onUserUpdated }) {
   });
   const [feedback, setFeedback] = useState(null);
   const [testingGemini, setTestingGemini] = useState(false);
+  const [verifyOtp, setVerifyOtp] = useState('');
+  const [verifyingEmail, setVerifyingEmail] = useState(false);
 
   useEffect(() => {
     nodeApi.get('/auth/settings').then((res) => {
@@ -93,9 +95,37 @@ export default function SettingsPage({ user, onUserUpdated }) {
     }
   };
 
+  const handleVerifyEmail = async (e) => {
+    e.preventDefault();
+    setVerifyingEmail(true);
+    setFeedback(null);
+    try {
+      const { data } = await nodeApi.post('/auth/verify-email', { email: user.email, otp: verifyOtp });
+      const updated = { ...user, isEmailVerified: true };
+      localStorage.setItem('fleetora_user', JSON.stringify(updated));
+      if (onUserUpdated) onUserUpdated(updated);
+      setVerifyOtp('');
+      setFeedback({ type: 'success', text: data.message });
+    } catch (err) {
+      setFeedback({ type: 'error', text: err.response?.data?.error || 'Verification failed.' });
+    } finally {
+      setVerifyingEmail(false);
+    }
+  };
+
+  const handleResendCode = async () => {
+    setFeedback(null);
+    try {
+      const { data } = await nodeApi.post('/auth/resend-verification');
+      setFeedback({ type: 'success', text: data.message });
+    } catch (err) {
+      setFeedback({ type: 'error', text: err.response?.data?.error || 'Could not resend code.' });
+    }
+  };
+
   return (
     <div className="space-y-6">
-      <div className="bg-white p-6 rounded-xl border border-slate-200 shadow-xs flex items-center justify-between">
+      <div className="bg-white p-6 rounded-xl border border-slate-200 shadow-xs flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="text-lg font-bold text-slate-900 flex items-center gap-2">
             <Settings size={19} className="text-blue-600" /> Account & Integration Settings
@@ -104,10 +134,39 @@ export default function SettingsPage({ user, onUserUpdated }) {
             Manage your {user.role === 'owner' ? 'Business Owner workspace, GST defaults, and API keys' : 'Driver profile, license details, and password'}.
           </p>
         </div>
-        <span className="px-3 py-1 rounded-full bg-slate-100 text-slate-700 text-xs font-bold uppercase">
-          {user.role} Account
-        </span>
+        <div className="flex items-center gap-2">
+          <span className={`px-3 py-1 rounded-full text-xs font-bold ${user.isEmailVerified ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-amber-50 text-amber-700 border border-amber-200'}`}>
+            {user.isEmailVerified ? 'Email Verified' : 'Email Not Verified'}
+          </span>
+          <span className="px-3 py-1 rounded-full bg-slate-100 text-slate-700 text-xs font-bold uppercase">
+            {user.role} Account
+          </span>
+        </div>
       </div>
+
+      {!user.isEmailVerified && (
+        <form onSubmit={handleVerifyEmail} className="bg-amber-50 border border-amber-200 p-4 rounded-xl flex flex-wrap items-center justify-between gap-3 text-xs">
+          <div>
+            <p className="font-bold text-amber-900">Verify your email address ({user.email})</p>
+            <p className="text-amber-700">Enter the 6-digit verification code sent to your Gmail inbox.</p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              required
+              placeholder="6-digit OTP"
+              className="border bg-white rounded-lg px-3 py-2 w-32"
+              value={verifyOtp}
+              onChange={(e) => setVerifyOtp(e.target.value)}
+            />
+            <button type="submit" disabled={verifyingEmail} className="px-4 py-2 bg-slate-900 text-white rounded-lg font-bold">
+              {verifyingEmail ? 'Checking...' : 'Verify Email'}
+            </button>
+            <button type="button" onClick={handleResendCode} className="px-3 py-2 bg-white border rounded-lg font-semibold text-slate-700">
+              Resend Code
+            </button>
+          </div>
+        </form>
+      )}
 
       {feedback && (
         <div

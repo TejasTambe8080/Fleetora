@@ -23,7 +23,8 @@ async function seed() {
     password: 'Fleetora2026!',
     role: 'owner',
     phone: '+91 98220 11223',
-    companyName: 'Fleetora Logistics Pvt. Ltd.'
+    companyName: 'Fleetora Logistics Pvt. Ltd.',
+    isEmailVerified: true
   });
 
   const driver = await upsertUser('driver@fleetora.demo', {
@@ -31,7 +32,8 @@ async function seed() {
     password: 'Fleetora2026!',
     role: 'driver',
     phone: '+91 98220 44556',
-    licenseNumber: 'MH14-2023004511'
+    licenseNumber: 'MH14-2023004511',
+    isEmailVerified: true
   });
 
   const vehicle1 = await Vehicle.findOneAndUpdate(

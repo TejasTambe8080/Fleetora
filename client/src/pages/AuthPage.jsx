@@ -1,10 +1,11 @@
 import React, { useState } from 'react';
 import { nodeApi } from '../services/api';
-import { ArrowLeft, Lock, Mail, User, Phone, Building2, ShieldCheck, Truck } from 'lucide-react';
+import { ArrowLeft, Lock, Mail, User, Phone, Building2, ShieldCheck, Truck, KeyRound } from 'lucide-react';
 
 export default function AuthPage({ initialMode = 'login', onAuthSuccess, onBack }) {
-  const [mode, setMode] = useState(initialMode);
+  const [mode, setMode] = useState(initialMode); // 'login' | 'register' | 'forgot' | 'reset'
   const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
   const [loading, setLoading] = useState(false);
 
   const [form, setForm] = useState({
@@ -14,12 +15,15 @@ export default function AuthPage({ initialMode = 'login', onAuthSuccess, onBack 
     role: 'owner',
     phone: '+91 98220 11223',
     companyName: 'Fleetora Logistics Pvt. Ltd.',
-    licenseNumber: 'MH14-2023004511'
+    licenseNumber: 'MH14-2023004511',
+    otp: '',
+    newPassword: ''
   });
 
   const fillDemo = (role) => {
     setMode('login');
     setError('');
+    setNotice('');
     setForm((prev) => ({
       ...prev,
       email: role === 'owner' ? 'owner@fleetora.demo' : 'driver@fleetora.demo',
@@ -30,16 +34,46 @@ export default function AuthPage({ initialMode = 'login', onAuthSuccess, onBack 
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError('');
+    setNotice('');
     setLoading(true);
     try {
+      if (mode === 'forgot') {
+        const { data } = await nodeApi.post('/auth/forgot-password', { email: form.email });
+        setNotice(data.message);
+        setMode('reset');
+        return;
+      }
+
+      if (mode === 'reset') {
+        const { data } = await nodeApi.post('/auth/reset-password', {
+          email: form.email,
+          otp: form.otp,
+          newPassword: form.newPassword
+        });
+        setNotice(data.message);
+        setForm((f) => ({ ...f, password: '', otp: '', newPassword: '' }));
+        setMode('login');
+        return;
+      }
+
       const endpoint = mode === 'login' ? '/auth/login' : '/auth/register';
-      const payload = mode === 'login' ? { email: form.email, password: form.password } : form;
+      const payload = mode === 'login'
+        ? { email: form.email, password: form.password }
+        : {
+            name: form.name,
+            email: form.email,
+            password: form.password,
+            role: form.role,
+            phone: form.phone,
+            companyName: form.companyName,
+            licenseNumber: form.licenseNumber
+          };
       const { data } = await nodeApi.post(endpoint, payload);
       localStorage.setItem('fleetora_token', data.token);
       localStorage.setItem('fleetora_user', JSON.stringify(data));
       onAuthSuccess(data);
     } catch (err) {
-      setError(err.response?.data?.error || 'Authentication failed. Check server & MongoDB connection.');
+      setError(err.response?.data?.error || 'Request failed. Check server & MongoDB connection.');
     } finally {
       setLoading(false);
     }
@@ -62,28 +96,30 @@ export default function AuthPage({ initialMode = 'login', onAuthSuccess, onBack 
             </div>
             <div>
               <h1 className="text-xl font-extrabold">Fleetora Portal</h1>
-              <p className="text-xs text-slate-400">JWT Role Authentication (Business Owner & Driver)</p>
+              <p className="text-xs text-slate-400">Business Owner & Driver Account Access</p>
             </div>
           </div>
         </div>
 
         <div className="p-6 space-y-5">
-          <div className="grid grid-cols-2 bg-slate-100 p-1 rounded-xl text-xs font-bold">
-            <button
-              type="button"
-              onClick={() => { setMode('login'); setError(''); }}
-              className={`py-2 rounded-lg transition ${mode === 'login' ? 'bg-white shadow text-blue-700' : 'text-slate-500'}`}
-            >
-              Sign In
-            </button>
-            <button
-              type="button"
-              onClick={() => { setMode('register'); setError(''); }}
-              className={`py-2 rounded-lg transition ${mode === 'register' ? 'bg-white shadow text-blue-700' : 'text-slate-500'}`}
-            >
-              Create Account
-            </button>
-          </div>
+          {(mode === 'login' || mode === 'register') && (
+            <div className="grid grid-cols-2 bg-slate-100 p-1 rounded-xl text-xs font-bold">
+              <button
+                type="button"
+                onClick={() => { setMode('login'); setError(''); setNotice(''); }}
+                className={`py-2 rounded-lg transition ${mode === 'login' ? 'bg-white shadow text-blue-700' : 'text-slate-500'}`}
+              >
+                Sign In
+              </button>
+              <button
+                type="button"
+                onClick={() => { setMode('register'); setError(''); setNotice(''); }}
+                className={`py-2 rounded-lg transition ${mode === 'register' ? 'bg-white shadow text-blue-700' : 'text-slate-500'}`}
+              >
+                Create Account
+              </button>
+            </div>
+          )}
 
           {mode === 'login' && (
             <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 space-y-2">
@@ -110,6 +146,11 @@ export default function AuthPage({ initialMode = 'login', onAuthSuccess, onBack 
           {error && (
             <div className="p-3 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs font-medium">
               {error}
+            </div>
+          )}
+          {notice && (
+            <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-medium">
+              {notice}
             </div>
           )}
 
@@ -202,25 +243,83 @@ export default function AuthPage({ initialMode = 'login', onAuthSuccess, onBack 
               />
             </div>
 
-            <div className="relative">
-              <Lock size={16} className="absolute left-3 top-3 text-slate-400" />
-              <input
-                type="password"
-                required
-                minLength={6}
-                placeholder="Password (min 6 chars)"
-                className="w-full border pl-9 pr-3 py-2.5 rounded-lg"
-                value={form.password}
-                onChange={(e) => setForm({ ...form, password: e.target.value })}
-              />
-            </div>
+            {(mode === 'login' || mode === 'register') && (
+              <div className="relative">
+                <Lock size={16} className="absolute left-3 top-3 text-slate-400" />
+                <input
+                  type="password"
+                  required
+                  minLength={6}
+                  placeholder="Password (min 6 chars)"
+                  className="w-full border pl-9 pr-3 py-2.5 rounded-lg"
+                  value={form.password}
+                  onChange={(e) => setForm({ ...form, password: e.target.value })}
+                />
+              </div>
+            )}
+
+            {mode === 'reset' && (
+              <>
+                <div className="relative">
+                  <KeyRound size={16} className="absolute left-3 top-3 text-slate-400" />
+                  <input
+                    required
+                    placeholder="6-Digit OTP from Email"
+                    className="w-full border pl-9 pr-3 py-2.5 rounded-lg"
+                    value={form.otp}
+                    onChange={(e) => setForm({ ...form, otp: e.target.value })}
+                  />
+                </div>
+                <div className="relative">
+                  <Lock size={16} className="absolute left-3 top-3 text-slate-400" />
+                  <input
+                    type="password"
+                    required
+                    minLength={6}
+                    placeholder="New Password (min 6 chars)"
+                    className="w-full border pl-9 pr-3 py-2.5 rounded-lg"
+                    value={form.newPassword}
+                    onChange={(e) => setForm({ ...form, newPassword: e.target.value })}
+                  />
+                </div>
+              </>
+            )}
 
             <button
               disabled={loading}
               className="w-full bg-blue-600 hover:bg-blue-700 text-white py-3 rounded-xl font-bold shadow-sm transition"
             >
-              {loading ? 'Authenticating...' : mode === 'login' ? 'Sign In to Fleetora' : 'Register & Enter Workspace'}
+              {loading
+                ? 'Please wait...'
+                : mode === 'login'
+                  ? 'Sign In to Fleetora'
+                  : mode === 'register'
+                    ? 'Register & Send Verification Email'
+                    : mode === 'forgot'
+                      ? 'Send Password Reset OTP'
+                      : 'Verify OTP & Reset Password'}
             </button>
+
+            <div className="text-center text-xs pt-1">
+              {mode === 'login' && (
+                <button
+                  type="button"
+                  onClick={() => { setMode('forgot'); setError(''); setNotice(''); }}
+                  className="text-blue-600 hover:underline font-semibold"
+                >
+                  Forgot Password? Reset with Email OTP
+                </button>
+              )}
+              {(mode === 'forgot' || mode === 'reset') && (
+                <button
+                  type="button"
+                  onClick={() => { setMode('login'); setError(''); setNotice(''); }}
+                  className="text-slate-600 hover:underline font-semibold"
+                >
+                  Back to Sign In
+                </button>
+              )}
+            </div>
           </form>
         </div>
       </div>

@@ -9,6 +9,11 @@ const userSchema = new mongoose.Schema({
   phone: { type: String, default: '+91 9876543210' },
   licenseNumber: { type: String, default: 'MH14-2022009812' },
   companyName: { type: String, default: 'Fleetora Logistics Pvt. Ltd.' },
+  isEmailVerified: { type: Boolean, default: false },
+  emailVerificationOtp: { type: String, select: false },
+  emailVerificationExpires: { type: Date, select: false },
+  resetPasswordOtp: { type: String, select: false },
+  resetPasswordExpires: { type: Date, select: false },
   preferences: {
     defaultGstPercent: { type: Number, default: 18 },
     dieselPriceInr: { type: Number, default: 92 },

@@ -7,6 +7,7 @@ const Trip = require('../models/Trip');
 const User = require('../models/User');
 const Notification = require('../models/Notification');
 const { protect, authorizeRoles } = require('../middleware/authMiddleware');
+const { sendTripAssignmentEmail, sendPaymentConfirmationEmail } = require('../utils/mailer');
 
 const AI_URL = process.env.AI_SERVICE_URL || process.env.ML_SERVICE_URL || 'http://localhost:8000';
 
@@ -275,6 +276,23 @@ router.post('/optimize', protect, authorizeRoles('owner'), async (req, res) => {
         message: `${origin.name || 'Pickup'} → ${destination.name || 'Drop'} (${distanceKm} km). Open Driver Portal and complete Live Camera Check.`,
         relatedTrip: trip._id
       });
+
+      if (assignedDriver.email) {
+        try {
+          await sendTripAssignmentEmail({
+            to: assignedDriver.email,
+            driverName: assignedDriver.name,
+            tripCode,
+            vehicleReg: vehicle.registrationNumber,
+            originName: origin.name || 'Origin',
+            destName: destination.name || 'Destination',
+            distanceKm,
+            cargoDescription: cargoDescription || 'Construction Material'
+          });
+        } catch (mailErr) {
+          console.warn('[Fleetora Trip Assignment Email] Failed:', mailErr.message);
+        }
+      }
     }
 
     const populatedTrip = await Trip.findById(trip._id).populate('vehicle').populate('customer');
@@ -445,10 +463,12 @@ router.post('/:id/expenses', protect, async (req, res) => {
   }
 });
 
-// Record freight payment received for a trip (Khatabook earning collection)
+// Record freight payment received for a trip (Khatabook earning collection + email receipt)
 router.post('/:id/payments', protect, authorizeRoles('owner'), async (req, res) => {
   try {
-    const trip = await Trip.findOne({ _id: req.params.id, owner: req.user._id }).populate('vehicle');
+    const trip = await Trip.findOne({ _id: req.params.id, owner: req.user._id })
+      .populate('vehicle')
+      .populate('customer', 'name email');
     if (!trip) return res.status(404).json({ error: 'Trip not found' });
 
     const amount = Number(req.body.amount);
@@ -460,8 +480,26 @@ router.post('/:id/payments', protect, authorizeRoles('owner'), async (req, res) 
       return res.status(400).json({ error: 'Trip freight earning is already fully collected' });
     }
 
-    trip.financials.paymentReceived = (trip.financials.paymentReceived || 0) + Math.min(amount, maxReceivable);
+    const applied = Math.min(amount, maxReceivable);
+    trip.financials.paymentReceived = (trip.financials.paymentReceived || 0) + applied;
     await trip.save();
+
+    if (trip.customer?.email) {
+      try {
+        await sendPaymentConfirmationEmail({
+          to: trip.customer.email,
+          partyName: trip.customer.name,
+          referenceNumber: trip.tripCode,
+          amountPaid: applied,
+          paymentMode: req.body.mode || 'UPI',
+          balanceDue: Math.max(0, (trip.financials.freightRevenue || 0) - trip.financials.paymentReceived),
+          totalAmount: trip.financials.freightRevenue || 0
+        });
+      } catch (mailErr) {
+        console.warn('[Fleetora Trip Payment Email] Failed:', mailErr.message);
+      }
+    }
+
     res.json(trip);
   } catch (err) {
     res.status(400).json({ error: err.message });

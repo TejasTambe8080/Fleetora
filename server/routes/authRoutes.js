@@ -2,15 +2,25 @@ const express = require('express');
 const router = express.Router();
 const jwt = require('jsonwebtoken');
 const axios = require('axios');
+const crypto = require('crypto');
 const User = require('../models/User');
 const Trip = require('../models/Trip');
 const { protect, authorizeRoles } = require('../middleware/authMiddleware');
+const {
+  isEmailConfigured,
+  sendRegistrationVerificationEmail,
+  sendPasswordResetOtpEmail
+} = require('../utils/mailer');
 
 const generateToken = (id, role) => {
   return jwt.sign({ id, role }, process.env.JWT_SECRET || 'fleetora_secret_key_2026', {
     expiresIn: '7d'
   });
 };
+
+function generateOtp() {
+  return String(crypto.randomInt(100000, 1000000));
+}
 
 function serializeUser(user, token) {
   return {
@@ -21,6 +31,7 @@ function serializeUser(user, token) {
     phone: user.phone,
     licenseNumber: user.licenseNumber,
     companyName: user.companyName,
+    isEmailVerified: Boolean(user.isEmailVerified),
     ...(token ? { token } : {})
   };
 }
@@ -40,6 +51,7 @@ router.post('/register', async (req, res) => {
       return res.status(400).json({ error: 'User already exists with this email' });
     }
 
+    const otp = generateOtp();
     const user = await User.create({
       name: String(name).trim(),
       email: normalizedEmail,
@@ -47,10 +59,157 @@ router.post('/register', async (req, res) => {
       role: normalizedRole,
       phone,
       licenseNumber,
-      companyName
+      companyName,
+      isEmailVerified: false,
+      emailVerificationOtp: otp,
+      emailVerificationExpires: new Date(Date.now() + 15 * 60 * 1000)
     });
 
-    res.status(201).json(serializeUser(user, generateToken(user._id, user.role)));
+    let verificationEmailSent = false;
+    try {
+      const mailRes = await sendRegistrationVerificationEmail({
+        to: user.email,
+        name: user.name,
+        role: user.role,
+        otp
+      });
+      verificationEmailSent = Boolean(mailRes.sent);
+    } catch (mailErr) {
+      console.warn('[Fleetora Auth] Registration email error:', mailErr.message);
+    }
+
+    res.status(201).json({
+      ...serializeUser(user, generateToken(user._id, user.role)),
+      verificationEmailSent
+    });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+// @route POST /api/auth/verify-email
+router.post('/verify-email', async (req, res) => {
+  try {
+    const { email, otp } = req.body;
+    if (!email || !otp) {
+      return res.status(400).json({ error: 'Email and 6-digit verification code are required' });
+    }
+    const user = await User.findOne({ email: String(email).trim().toLowerCase() })
+      .select('+emailVerificationOtp +emailVerificationExpires');
+    if (!user) return res.status(404).json({ error: 'Account not found' });
+
+    if (user.isEmailVerified) {
+      return res.json({ message: 'Email is already verified', isEmailVerified: true });
+    }
+
+    if (!user.emailVerificationOtp || user.emailVerificationOtp !== String(otp).trim()) {
+      return res.status(400).json({ error: 'Invalid verification code' });
+    }
+    if (!user.emailVerificationExpires || user.emailVerificationExpires < new Date()) {
+      return res.status(400).json({ error: 'Verification code expired. Request a new code.' });
+    }
+
+    user.isEmailVerified = true;
+    user.emailVerificationOtp = undefined;
+    user.emailVerificationExpires = undefined;
+    await user.save();
+
+    res.json({ message: 'Email verified successfully', isEmailVerified: true });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+// @route POST /api/auth/resend-verification
+router.post('/resend-verification', protect, async (req, res) => {
+  try {
+    const user = await User.findById(req.user._id).select('+emailVerificationOtp +emailVerificationExpires');
+    if (!user) return res.status(404).json({ error: 'User not found' });
+    if (user.isEmailVerified) {
+      return res.json({ message: 'Email is already verified', isEmailVerified: true });
+    }
+
+    const otp = generateOtp();
+    user.emailVerificationOtp = otp;
+    user.emailVerificationExpires = new Date(Date.now() + 15 * 60 * 1000);
+    await user.save();
+
+    const mailRes = await sendRegistrationVerificationEmail({
+      to: user.email,
+      name: user.name,
+      role: user.role,
+      otp
+    });
+
+    res.json({
+      sent: Boolean(mailRes.sent),
+      message: mailRes.sent
+        ? `Verification code sent to ${user.email}`
+        : 'Email service unavailable; check server EMAIL_USER/EMAIL_PASS.'
+    });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// @route POST /api/auth/forgot-password
+router.post('/forgot-password', async (req, res) => {
+  try {
+    const email = String(req.body.email || '').trim().toLowerCase();
+    if (!email) return res.status(400).json({ error: 'Email address is required' });
+
+    const user = await User.findOne({ email }).select('+resetPasswordOtp +resetPasswordExpires');
+    if (!user) {
+      return res.status(404).json({ error: 'No account found with that email address' });
+    }
+
+    const otp = generateOtp();
+    user.resetPasswordOtp = otp;
+    user.resetPasswordExpires = new Date(Date.now() + 15 * 60 * 1000);
+    await user.save();
+
+    const mailRes = await sendPasswordResetOtpEmail({
+      to: user.email,
+      name: user.name,
+      otp
+    });
+
+    res.json({
+      sent: Boolean(mailRes.sent),
+      message: mailRes.sent
+        ? `Password reset OTP sent to ${user.email}`
+        : 'Email credentials not configured on server.'
+    });
+  } catch (err) {
+    res.status(500).json({ error: `Failed to send OTP email: ${err.message}` });
+  }
+});
+
+// @route POST /api/auth/reset-password
+router.post('/reset-password', async (req, res) => {
+  try {
+    const { email, otp, newPassword } = req.body;
+    if (!email || !otp || !newPassword || newPassword.length < 6) {
+      return res.status(400).json({ error: 'Email, 6-digit OTP, and new password (min 6 chars) are required' });
+    }
+
+    const user = await User.findOne({ email: String(email).trim().toLowerCase() })
+      .select('+resetPasswordOtp +resetPasswordExpires');
+    if (!user) return res.status(404).json({ error: 'Account not found' });
+
+    if (!user.resetPasswordOtp || user.resetPasswordOtp !== String(otp).trim()) {
+      return res.status(400).json({ error: 'Invalid OTP code' });
+    }
+    if (!user.resetPasswordExpires || user.resetPasswordExpires < new Date()) {
+      return res.status(400).json({ error: 'OTP has expired. Request a new OTP.' });
+    }
+
+    user.password = newPassword;
+    user.resetPasswordOtp = undefined;
+    user.resetPasswordExpires = undefined;
+    await user.save();
+
+    res.json({ message: 'Password reset successful. You can now sign in.' });
   } catch (err) {
     res.status(400).json({ error: err.message });
   }
@@ -131,7 +290,7 @@ router.get('/settings', protect, async (req, res) => {
       geminiConfigured: Boolean(activeKey.trim()),
       geminiSource: savedKey ? 'user_settings' : process.env.GEMINI_API_KEY ? 'server_env' : 'none',
       geminiKeyMasked: activeKey ? `••••${activeKey.slice(-4)}` : '',
-      smtpConfigured: Boolean(process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASS),
+      smtpConfigured: isEmailConfigured(),
       orsConfigured: Boolean(process.env.ORS_API_KEY && process.env.ORS_API_KEY.trim())
     });
   } catch (err) {

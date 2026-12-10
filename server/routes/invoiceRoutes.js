@@ -1,12 +1,12 @@
 const express = require('express');
 const router = express.Router();
 const axios = require('axios');
-const nodemailer = require('nodemailer');
 const Invoice = require('../models/Invoice');
 const Party = require('../models/Party');
 const Notification = require('../models/Notification');
 const { protect, authorizeRoles } = require('../middleware/authMiddleware');
 const { buildInvoicePdfBuffer } = require('../utils/invoicePdf');
+const { sendInvoicePdfEmail, sendPaymentConfirmationEmail } = require('../utils/mailer');
 
 const AI_URL = process.env.AI_SERVICE_URL || 'http://localhost:8000';
 
@@ -135,13 +135,31 @@ router.post('/:id/payments', protect, authorizeRoles('owner'), async (req, res) 
     await invoice.save();
 
     const party = await Party.findById(invoice.party);
+    let paymentEmailSent = false;
     if (party) {
       party.totalPaid += appliedAmt;
       party.pendingBalance = Math.max(0, party.pendingBalance - appliedAmt);
       await party.save();
+
+      if (party.email) {
+        try {
+          const mailRes = await sendPaymentConfirmationEmail({
+            to: party.email,
+            partyName: party.name,
+            referenceNumber: invoice.invoiceNumber,
+            amountPaid: appliedAmt,
+            paymentMode: mode || 'UPI',
+            balanceDue: invoice.balanceDue,
+            totalAmount: invoice.grandTotal
+          });
+          paymentEmailSent = Boolean(mailRes.sent);
+        } catch (mailErr) {
+          console.warn('[Fleetora Payment Email] Failed:', mailErr.message);
+        }
+      }
     }
 
-    res.json(invoice);
+    res.json({ ...invoice.toObject(), paymentEmailSent });
   } catch (err) {
     res.status(400).json({ error: err.message });
   }
@@ -181,54 +199,34 @@ router.post('/:id/send-email', protect, authorizeRoles('owner'), async (req, res
     const customNote = req.body.message || `Dear ${invoice.party?.name || 'Customer'}, please find attached your Fleetora GST Tax Invoice (${invoice.invoiceNumber}). Balance Due: ₹${invoice.balanceDue.toLocaleString('en-IN')}.`;
 
     const pdfBuffer = await buildInvoicePdfBuffer(invoice);
-    const hasSmtp = Boolean(process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASS);
-
-    if (hasSmtp) {
-      const transporter = nodemailer.createTransport({
-        host: process.env.SMTP_HOST,
-        port: Number(process.env.SMTP_PORT) || 587,
-        secure: Number(process.env.SMTP_PORT) === 465,
-        auth: {
-          user: process.env.SMTP_USER,
-          pass: process.env.SMTP_PASS
-        }
-      });
-
-      await transporter.sendMail({
-        from: process.env.SMTP_FROM || process.env.SMTP_USER,
-        to: recipientEmail,
-        subject,
-        text: customNote,
-        attachments: [
-          {
-            filename: `Fleetora-${invoice.invoiceNumber}.pdf`,
-            content: pdfBuffer,
-            contentType: 'application/pdf'
-          }
-        ]
-      });
-    }
+    const mailRes = await sendInvoicePdfEmail({
+      to: recipientEmail,
+      subject,
+      text: customNote,
+      invoiceNumber: invoice.invoiceNumber,
+      pdfBuffer
+    });
 
     await Notification.create({
       recipient: req.user._id,
       sender: req.user._id,
       type: 'invoice_sent',
       title: `Invoice ${invoice.invoiceNumber} Dispatched`,
-      message: hasSmtp
+      message: mailRes.sent
         ? `PDF invoice emailed to ${recipientEmail}.`
-        : `PDF invoice queued in local demo mode for ${recipientEmail} (configure SMTP_* in server/.env for live mail).`,
+        : `PDF invoice queued in local demo mode for ${recipientEmail}.`,
       relatedInvoice: invoice._id
     });
 
     res.json({
-      sent: hasSmtp,
-      previewMode: !hasSmtp,
+      sent: mailRes.sent,
+      previewMode: mailRes.previewMode,
       toEmail: recipientEmail,
       subject,
       filename: `Fleetora-${invoice.invoiceNumber}.pdf`,
-      message: hasSmtp
+      message: mailRes.sent
         ? `Invoice PDF emailed successfully to ${recipientEmail}`
-        : `PDF prepared & logged for ${recipientEmail}. Add SMTP credentials in server/.env to deliver via live email.`
+        : `PDF prepared for ${recipientEmail}. Configure EMAIL_USER & EMAIL_PASS to send live emails.`
     });
   } catch (err) {
     res.status(500).json({ error: `Failed to email invoice: ${err.message}` });
