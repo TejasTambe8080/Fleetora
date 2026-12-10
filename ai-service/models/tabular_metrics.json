@@ -1,0 +1,24 @@
+{
+  "fuel_regressor": {
+    "r2_score": 0.9917,
+    "mae_liters": 6.61,
+    "feature_importances": {
+      "Distance (km)": 0.756,
+      "Gross Weight (T)": 0.071,
+      "Height (m)": 0.003,
+      "Traffic Index": 0.17
+    }
+  },
+  "payment_risk_classifier": {
+    "accuracy_percent": 95.0,
+    "feature_importances": {
+      "Avg Delay Days": 0.534,
+      "Invoice Amount": 0.089,
+      "Pending Balance": 0.255,
+      "Order Count": 0.121
+    }
+  },
+  "maintenance_classifier": {
+    "accuracy_percent": 94.5
+  }
+}

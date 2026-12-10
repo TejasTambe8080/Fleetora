@@ -1,0 +1,32 @@
+services:
+  - type: web
+    name: fleetora-ai
+    runtime: python
+    rootDir: ai-service
+    buildCommand: pip install -r requirements.txt && python train_models.py && python train_driver_cv.py
+    startCommand: uvicorn main:app --host 0.0.0.0 --port $PORT
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.11.9
+      - key: ALLOWED_ORIGINS
+        value: http://localhost:5173
+
+  - type: web
+    name: fleetora-server
+    runtime: node
+    rootDir: server
+    buildCommand: npm install
+    startCommand: npm start
+    envVars:
+      - key: NODE_VERSION
+        value: 20.18.0
+      - key: MONGO_URI
+        sync: false
+      - key: JWT_SECRET
+        generateValue: true
+      - key: CLIENT_URL
+        value: http://localhost:5173
+      - key: AI_SERVICE_URL
+        sync: false
+      - key: ML_SERVICE_URL
+        sync: false
