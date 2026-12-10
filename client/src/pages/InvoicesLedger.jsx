@@ -32,11 +32,11 @@ export default function InvoicesLedger() {
         nodeApi.get('/parties'),
         nodeApi.get('/vehicles')
       ]);
-      setInvoices(invRes.data);
-      setParties(partyRes.data);
-      setVehicles(vehRes.data);
+      setInvoices(Array.isArray(invRes.data) ? invRes.data : []);
+      setParties(Array.isArray(partyRes.data) ? partyRes.data : []);
+      setVehicles(Array.isArray(vehRes.data) ? vehRes.data : []);
     } catch (err) {
-      setError(err.response?.data?.error || 'Failed to load invoices and parties.');
+      setError(err.response?.data?.error || 'Failed to load bills and parties.');
     }
   };
 
@@ -58,7 +58,7 @@ export default function InvoicesLedger() {
       });
       loadData();
     } catch (err) {
-      setError(err.response?.data?.error || 'Failed to create invoice.');
+      setError(err.response?.data?.error || 'Failed to create bill.');
     }
   };
 
@@ -75,7 +75,7 @@ export default function InvoicesLedger() {
       setPayAmount('');
       loadData();
     } catch (err) {
-      setError(err.response?.data?.error || 'Failed to record payment.');
+      setError(err.response?.data?.error || 'Failed to save payment.');
     }
   };
 
@@ -100,15 +100,15 @@ export default function InvoicesLedger() {
       await nodeApi.delete(`/invoices/${id}`);
       loadData();
     } catch (err) {
-      setError(err.response?.data?.error || 'Failed to delete invoice.');
+      setError(err.response?.data?.error || 'Failed to delete bill.');
     }
   };
 
   return (
     <div className="space-y-6">
-      <div className="bg-white p-6 rounded-2xl border shadow-sm">
-        <h2 className="text-lg font-bold mb-4 flex items-center gap-2">
-          <FileText size={18} className="text-indigo-600" /> Generate GST Tax Invoice
+      <div className="bg-white p-5 sm:p-6 rounded-xl border border-slate-200 shadow-xs">
+        <h2 className="text-base sm:text-lg font-bold mb-4 flex items-center gap-2 text-slate-900">
+          <FileText size={18} className="text-blue-600" /> Create New GST Bill
         </h2>
 
         {error && (
@@ -117,32 +117,32 @@ export default function InvoicesLedger() {
           </div>
         )}
 
-        <form onSubmit={handleCreateInvoice} className="grid grid-cols-1 md:grid-cols-4 gap-3.5 text-sm">
+        <form onSubmit={handleCreateInvoice} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5 text-sm">
           <select className="border p-2.5 rounded-lg bg-white" value={form.invoiceType} onChange={(e) => setForm({ ...form, invoiceType: e.target.value })}>
-            <option value="Sales">Sales Invoice (End Customer)</option>
-            <option value="Purchase">Purchase Entry (Raw Material)</option>
+            <option value="Sales">Sales Bill (To Customer)</option>
+            <option value="Purchase">Purchase Bill (From Supplier)</option>
           </select>
           <select required className="border p-2.5 rounded-lg bg-white" value={form.partyId} onChange={(e) => setForm({ ...form, partyId: e.target.value })}>
-            <option value="">-- Select Party --</option>
+            <option value="">-- Select Customer / Supplier --</option>
             {parties.map((p) => <option key={p._id} value={p._id}>{p.name} ({p.partyType})</option>)}
           </select>
           <select className="border p-2.5 rounded-lg bg-white" value={form.vehicleId} onChange={(e) => setForm({ ...form, vehicleId: e.target.value })}>
-            <option value="">-- Select Vehicle (Optional) --</option>
+            <option value="">-- Select Truck (Optional) --</option>
             {vehicles.map((v) => <option key={v._id} value={v._id}>{v.registrationNumber}</option>)}
           </select>
-          <input required placeholder="Material / Freight Description" className="border p-2.5 rounded-lg" value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} />
-          <input type="number" min="0.1" step="any" required placeholder="Qty" className="border p-2.5 rounded-lg" value={form.quantity} onChange={(e) => setForm({ ...form, quantity: e.target.value })} />
+          <input required placeholder="Item / Material Name" className="border p-2.5 rounded-lg" value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} />
+          <input type="number" min="0.1" step="any" required placeholder="Quantity" className="border p-2.5 rounded-lg" value={form.quantity} onChange={(e) => setForm({ ...form, quantity: e.target.value })} />
           <input type="number" min="0" step="any" required placeholder="Rate (₹)" className="border p-2.5 rounded-lg" value={form.rate} onChange={(e) => setForm({ ...form, rate: e.target.value })} />
           <input type="number" min="0" placeholder="Paid Now (₹)" className="border p-2.5 rounded-lg" value={form.paidAmount} onChange={(e) => setForm({ ...form, paidAmount: e.target.value })} />
-          <button className="bg-indigo-600 text-white py-2.5 rounded-lg font-bold hover:bg-indigo-700 transition">Create Invoice</button>
+          <button className="bg-blue-600 text-white py-2.5 rounded-lg font-bold hover:bg-blue-700 transition">Create Bill</button>
         </form>
       </div>
 
       {payingInvoice && (
-        <form onSubmit={handleRecordPayment} className="bg-emerald-50 border border-emerald-200 p-4 rounded-2xl flex flex-wrap items-center justify-between gap-3 text-xs">
+        <form onSubmit={handleRecordPayment} className="bg-emerald-50 border border-emerald-200 p-4 rounded-xl flex flex-wrap items-center justify-between gap-3 text-xs">
           <div>
             <p className="font-bold text-emerald-900">Record Payment for {payingInvoice.invoiceNumber}</p>
-            <p className="text-emerald-700">Customer: {payingInvoice.party?.name} • Balance Due: ₹{payingInvoice.balanceDue.toLocaleString('en-IN')}</p>
+            <p className="text-emerald-700">Party: {payingInvoice.party?.name} &bull; Due: ₹{payingInvoice.balanceDue.toLocaleString('en-IN')}</p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <input
@@ -151,38 +151,39 @@ export default function InvoicesLedger() {
               max={payingInvoice.balanceDue}
               required
               placeholder="Amount (₹)"
-              className="border bg-white rounded-lg px-3 py-2 w-32"
+              className="border bg-white rounded-lg px-3 py-2 w-28 sm:w-32"
               value={payAmount}
               onChange={(e) => setPayAmount(e.target.value)}
             />
             <select className="border bg-white rounded-lg px-3 py-2" value={payMode} onChange={(e) => setPayMode(e.target.value)}>
               <option value="UPI">UPI</option>
-              <option value="NEFT/RTGS">NEFT / RTGS</option>
+              <option value="NEFT/RTGS">Bank Transfer</option>
               <option value="Cash">Cash</option>
             </select>
-            <button type="submit" className="px-4 py-2 bg-emerald-600 text-white font-bold rounded-lg hover:bg-emerald-700">Save Payment</button>
+            <button type="submit" className="px-4 py-2 bg-emerald-600 text-white font-bold rounded-lg hover:bg-emerald-700">Save</button>
             <button type="button" onClick={() => setPayingInvoice(null)} className="px-3 py-2 border bg-white rounded-lg text-slate-600">Cancel</button>
           </div>
         </form>
       )}
 
-      <div className="bg-white rounded-2xl border shadow-sm overflow-x-auto">
-        <div className="p-4 border-b font-bold text-slate-900">Invoice, PDF & Email Ledger</div>
+      {/* Desktop Table */}
+      <div className="hidden md:block bg-white rounded-xl border border-slate-200 shadow-xs overflow-x-auto">
+        <div className="p-4 border-b font-bold text-slate-900 text-sm">All Bills, PDF Downloads &amp; Customer Emails</div>
         <table className="w-full text-sm text-left">
           <thead className="bg-slate-50 text-xs uppercase text-slate-600">
             <tr>
-              <th className="p-3.5">Invoice #</th>
-              <th className="p-3.5">Party</th>
-              <th className="p-3.5">AI Credit Risk</th>
+              <th className="p-3.5">Bill #</th>
+              <th className="p-3.5">Customer / Supplier</th>
+              <th className="p-3.5">Payment Risk</th>
               <th className="p-3.5 text-right">Total</th>
-              <th className="p-3.5 text-right">Due</th>
+              <th className="p-3.5 text-right">Balance Due</th>
               <th className="p-3.5 text-right">Actions</th>
             </tr>
           </thead>
           <tbody>
             {invoices.map((inv) => (
               <tr key={inv._id} className="border-t hover:bg-slate-50/70">
-                <td className="p-3.5 font-mono font-bold text-indigo-700">{inv.invoiceNumber}</td>
+                <td className="p-3.5 font-mono font-bold text-blue-700">{inv.invoiceNumber}</td>
                 <td className="p-3.5">
                   <p className="font-semibold text-slate-900">{inv.party?.name}</p>
                   {inv.party?.email && <p className="text-xs text-slate-400">{inv.party.email}</p>}
@@ -196,8 +197,8 @@ export default function InvoicesLedger() {
                     {inv.aiRiskAssessment?.riskLevel || 'Low'}
                   </span>
                 </td>
-                <td className="p-3.5 text-right font-semibold">₹{inv.grandTotal.toLocaleString('en-IN')}</td>
-                <td className="p-3.5 text-right font-bold text-rose-600">₹{inv.balanceDue.toLocaleString('en-IN')}</td>
+                <td className="p-3.5 text-right font-semibold">₹{(inv.grandTotal || 0).toLocaleString('en-IN')}</td>
+                <td className="p-3.5 text-right font-bold text-rose-600">₹{(inv.balanceDue || 0).toLocaleString('en-IN')}</td>
                 <td className="p-3.5 text-right">
                   <div className="inline-flex flex-wrap justify-end gap-1.5">
                     {inv.balanceDue > 0 && (
@@ -216,7 +217,7 @@ export default function InvoicesLedger() {
                     </button>
                     <button
                       onClick={() => setSelectedInvoice(inv)}
-                      className="px-2.5 py-1 bg-indigo-50 text-indigo-700 rounded-lg text-xs font-semibold flex items-center gap-1 hover:bg-indigo-100"
+                      className="px-2.5 py-1 bg-blue-50 text-blue-700 rounded-lg text-xs font-semibold flex items-center gap-1 hover:bg-blue-100"
                     >
                       <Mail size={12} /> <Printer size={12} /> View / Send
                     </button>
@@ -229,6 +230,49 @@ export default function InvoicesLedger() {
             ))}
           </tbody>
         </table>
+      </div>
+
+      {/* Mobile Cards */}
+      <div className="md:hidden space-y-3">
+        {invoices.map((inv) => (
+          <div key={inv._id} className="bg-white p-4 rounded-xl border border-slate-200 shadow-xs space-y-3 text-xs">
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <p className="font-mono font-bold text-blue-700">{inv.invoiceNumber}</p>
+                <p className="font-bold text-sm text-slate-900">{inv.party?.name}</p>
+                {inv.party?.email && <p className="text-slate-400">{inv.party.email}</p>}
+              </div>
+              <span className={`px-2.5 py-0.5 rounded-full font-semibold ${
+                inv.aiRiskAssessment?.riskLevel === 'High' ? 'bg-rose-100 text-rose-700' : 'bg-emerald-100 text-emerald-700'
+              }`}>
+                Risk: {inv.aiRiskAssessment?.riskLevel || 'Low'}
+              </span>
+            </div>
+            <div className="grid grid-cols-2 gap-2 bg-slate-50 p-2.5 rounded-lg border">
+              <div><span className="text-slate-500">Total Bill</span><p className="font-bold text-slate-900">₹{(inv.grandTotal || 0).toLocaleString('en-IN')}</p></div>
+              <div><span className="text-slate-500">Balance Due</span><p className="font-bold text-rose-600">₹{(inv.balanceDue || 0).toLocaleString('en-IN')}</p></div>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {inv.balanceDue > 0 && (
+                <button
+                  onClick={() => { setPayingInvoice(inv); setPayAmount(String(inv.balanceDue)); }}
+                  className="px-3 py-1.5 bg-emerald-600 text-white rounded-lg font-semibold flex items-center gap-1"
+                >
+                  <IndianRupee size={12} /> Pay
+                </button>
+              )}
+              <button onClick={() => handleQuickPdf(inv)} className="px-3 py-1.5 bg-slate-900 text-white rounded-lg font-semibold flex items-center gap-1">
+                <Download size={12} /> PDF
+              </button>
+              <button onClick={() => setSelectedInvoice(inv)} className="px-3 py-1.5 bg-blue-50 text-blue-700 rounded-lg font-semibold flex items-center gap-1">
+                <Mail size={12} /> Send / Print
+              </button>
+              <button onClick={() => handleDelete(inv._id)} className="ml-auto p-1.5 text-rose-600 bg-rose-50 rounded-lg">
+                <Trash2 size={14} />
+              </button>
+            </div>
+          </div>
+        ))}
       </div>
 
       <InvoicePrintModal invoice={selectedInvoice} onClose={() => setSelectedInvoice(null)} />

@@ -3,6 +3,7 @@ const express = require('express');
 const cors = require('cors');
 const morgan = require('morgan');
 const axios = require('axios');
+const mongoose = require('mongoose');
 const connectDB = require('./config/db');
 const { protect, authorizeRoles } = require('./middleware/authMiddleware');
 
@@ -43,7 +44,13 @@ app.use(express.json({ limit: '15mb' }));
 app.use(morgan('dev'));
 
 app.get('/api/health', (req, res) => {
-  res.json({ status: 'ok', service: 'Fleetora Backend ERP' });
+  const dbStates = ['disconnected', 'connected', 'connecting', 'disconnecting'];
+  const state = dbStates[mongoose.connection.readyState] || 'unknown';
+  res.json({
+    status: 'ok',
+    service: 'Fleetora Backend ERP',
+    database: state
+  });
 });
 
 app.use('/api/auth', authRoutes);
@@ -142,11 +149,12 @@ app.use((err, req, res, next) => {
 });
 
 const PORT = Number(process.env.PORT) || 5000;
-connectDB()
-  .then(() => {
-    app.listen(PORT, () => console.log(`[Fleetora Server] Running on port ${PORT}`));
-  })
-  .catch((error) => {
-    console.error(`[Fleetora Server] Startup failed: ${error.message}`);
-    process.exitCode = 1;
-  });
+app.listen(PORT, () => console.log(`[Fleetora Server] Running on port ${PORT}`));
+
+async function connectWithRetry() {
+  const ok = await connectDB();
+  if (!ok) {
+    setTimeout(connectWithRetry, 15000);
+  }
+}
+connectWithRetry();

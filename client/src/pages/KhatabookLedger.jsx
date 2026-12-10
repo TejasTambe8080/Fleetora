@@ -256,8 +256,8 @@ export default function KhatabookLedger({ userRole = 'owner' }) {
       </div>
 
       {/* All Trips Profit & Expense Table */}
-      <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-x-auto">
-        <div className="p-4 border-b font-bold text-slate-900 text-sm">All Trips — Earnings vs Expenses Summary</div>
+      <div className="hidden md:block bg-white rounded-xl border border-slate-200 shadow-xs overflow-x-auto">
+        <div className="p-4 border-b font-bold text-slate-900 text-sm">All Trips — Income vs Expenses</div>
         <table className="w-full text-sm text-left">
           <thead className="bg-slate-50 text-xs uppercase text-slate-600">
             <tr>
@@ -304,6 +304,46 @@ export default function KhatabookLedger({ userRole = 'owner' }) {
             })}
           </tbody>
         </table>
+      </div>
+
+      {/* Mobile Trip Ledger Cards */}
+      <div className="md:hidden space-y-3">
+        {trips.map((t) => {
+          const earn = t.financials?.freightRevenue || 0;
+          const rec = t.financials?.paymentReceived || 0;
+          const exp = t.financials?.loggedExpensesTotal || 0;
+          const net = earn - exp;
+          return (
+            <div
+              key={t._id}
+              onClick={() => setSelectedTripId(t._id)}
+              className="bg-white p-4 rounded-xl border border-slate-200 shadow-xs space-y-2.5 text-xs"
+            >
+              <div className="flex justify-between items-start">
+                <div>
+                  <p className="font-mono font-bold text-blue-700">{t.tripCode}</p>
+                  <p className="font-bold text-slate-900">{t.vehicle?.registrationNumber} &bull; {t.driverName}</p>
+                </div>
+                {userRole === 'owner' && earn > rec && (
+                  <button
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setCollectForm({ tripId: t._id, amount: String(earn - rec) });
+                    }}
+                    className="px-2.5 py-1 bg-emerald-600 text-white rounded-lg font-semibold inline-flex items-center gap-1"
+                  >
+                    <IndianRupee size={12} /> Collect
+                  </button>
+                )}
+              </div>
+              <div className="grid grid-cols-3 gap-2 bg-slate-50 p-2.5 rounded-lg border">
+                <div><span className="text-slate-500">Earning</span><p className="font-bold">₹{earn.toLocaleString('en-IN')}</p></div>
+                <div><span className="text-slate-500">Expense</span><p className="font-bold text-rose-600">₹{exp.toLocaleString('en-IN')}</p></div>
+                <div><span className="text-slate-500">Profit</span><p className="font-bold text-emerald-700">₹{net.toLocaleString('en-IN')}</p></div>
+              </div>
+            </div>
+          );
+        })}
       </div>
     </div>
   );

@@ -103,8 +103,8 @@ export default function Vehicles() {
   return (
     <div className="space-y-6">
       <div className="bg-white p-6 rounded-2xl shadow-sm border">
-        <h2 className="text-lg font-bold mb-4 flex items-center gap-2">
-          <Plus size={18} className="text-indigo-600" /> {editingId ? 'Update Vehicle Specs' : 'Register Heavy Vehicle & Dimension Specs'}
+        <h2 className="text-base sm:text-lg font-bold mb-4 flex items-center gap-2 text-slate-900">
+          <Plus size={18} className="text-blue-600" /> {editingId ? 'Edit Truck Details' : 'Add New Truck / Vehicle'}
         </h2>
 
         {error && (
@@ -113,7 +113,7 @@ export default function Vehicles() {
           </div>
         )}
 
-        <form onSubmit={handleSubmit} className="grid grid-cols-1 md:grid-cols-5 gap-3.5 text-sm">
+        <form onSubmit={handleSubmit} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3.5 text-sm">
           <div>
             <label className="text-xs text-slate-500 font-medium">Registration No.</label>
             <input required placeholder="e.g. MH14AB1234" className="border p-2.5 rounded-lg w-full mt-1" value={form.registrationNumber} onChange={(e) => setForm({ ...form, registrationNumber: e.target.value })} />
@@ -168,7 +168,7 @@ export default function Vehicles() {
         </form>
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
         {vehicles.map((v) => (
           <div key={v._id} className="bg-white p-5 rounded-2xl border shadow-sm space-y-3">
             <div className="flex justify-between items-center">

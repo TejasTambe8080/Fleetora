@@ -78,7 +78,7 @@ export default function NotificationBell({ onNavigate }) {
       </button>
 
       {open && (
-        <div className="absolute right-0 mt-2 w-80 sm:w-96 bg-white text-slate-900 rounded-xl shadow-2xl border border-slate-200 z-50 overflow-hidden">
+        <div className="fixed left-3 right-3 top-16 sm:absolute sm:left-auto sm:right-0 sm:top-auto sm:mt-2 sm:w-96 bg-white text-slate-900 rounded-xl shadow-2xl border border-slate-200 z-50 overflow-hidden">
           <div className="px-4 py-3 bg-slate-50 border-b flex items-center justify-between">
             <span className="text-xs font-bold uppercase tracking-wider text-slate-700">
               Live Alerts ({unreadCount} Unread)

@@ -192,7 +192,7 @@ export default function InvoicePrintModal({ invoice, onClose }) {
             </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-4 my-4 bg-slate-50 p-3.5 rounded-lg">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 my-4 bg-slate-50 p-3.5 rounded-lg">
             <div>
               <p className="text-xs uppercase font-bold text-slate-400">Billed To ({invoice.party?.partyType})</p>
               <p className="font-bold text-slate-800">{invoice.party?.name}</p>
@@ -201,7 +201,7 @@ export default function InvoicePrintModal({ invoice, onClose }) {
               {invoice.party?.email && <p className="text-xs text-slate-600">Email: {invoice.party.email}</p>}
               {invoice.party?.gstin && <p className="text-xs text-slate-600">GSTIN: {invoice.party.gstin}</p>}
             </div>
-            <div className="text-right">
+            <div className="sm:text-right">
               <p className="text-xs uppercase font-bold text-slate-400">Dispatch & Payment Info</p>
               <p className="text-xs text-slate-700">Vehicle: <b>{invoice.vehicle?.registrationNumber || 'Direct'}</b></p>
               <p className="text-xs text-slate-700 mt-1">Status: <b className="underline">{invoice.paymentStatus}</b></p>
@@ -230,7 +230,7 @@ export default function InvoicePrintModal({ invoice, onClose }) {
             </tbody>
           </table>
 
-          <div className="flex justify-between items-end">
+          <div className="flex flex-col sm:flex-row justify-between items-stretch sm:items-end gap-4">
             <div className="flex items-center gap-2.5 text-xs text-slate-500 border p-2.5 rounded-lg">
               <QrCode size={38} className="text-slate-800" />
               <div>

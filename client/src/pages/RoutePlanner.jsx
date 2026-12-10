@@ -303,7 +303,7 @@ export default function RoutePlanner() {
           )}
         </div>
 
-        <div className="lg:col-span-2 bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden flex flex-col min-h-[540px]">
+        <div className="lg:col-span-2 bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden flex flex-col min-h-[420px] lg:min-h-[540px]">
           <div className="px-4 py-3 border-b bg-slate-50 flex flex-wrap justify-between items-center gap-2 text-xs">
             <span className="font-bold text-slate-800">Truck Route on Map (Height, Length & Weight Checked)</span>
             <div className="flex items-center gap-2">
@@ -320,8 +320,8 @@ export default function RoutePlanner() {
               </span>
             </div>
           </div>
-          <div className="flex-1 min-h-[490px]">
-            <MapContainer center={[18.56, 74.04]} zoom={10} style={{ height: '100%', minHeight: '490px', width: '100%' }}>
+          <div className="flex-1 min-h-[360px] lg:min-h-[490px]">
+            <MapContainer center={[18.56, 74.04]} zoom={10} style={{ height: '100%', minHeight: '360px', width: '100%' }}>
               <TileLayer attribution="&copy; OpenStreetMap contributors" url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png" />
               {activeTrip && (
                 <>
@@ -361,8 +361,8 @@ export default function RoutePlanner() {
         </div>
       </div>
 
-      <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-x-auto">
-        <div className="p-4 border-b font-bold text-slate-900 text-sm">All Dispatched Tasks (Click a row to inspect on OSM Map)</div>
+      <div className="hidden md:block bg-white rounded-xl border border-slate-200 shadow-xs overflow-x-auto">
+        <div className="p-4 border-b font-bold text-slate-900 text-sm">All Assigned Trips (Click a row to see on map)</div>
         <table className="w-full text-sm text-left">
           <thead className="bg-slate-50 text-xs uppercase text-slate-600">
             <tr>
@@ -410,6 +410,44 @@ export default function RoutePlanner() {
             ))}
           </tbody>
         </table>
+      </div>
+
+      {/* Mobile Trip Cards */}
+      <div className="md:hidden space-y-3">
+        {trips.map((t) => (
+          <div
+            key={t._id}
+            onClick={() => setActiveTrip(t)}
+            className={`bg-white p-4 rounded-xl border shadow-xs space-y-2 text-xs ${activeTrip?._id === t._id ? 'border-blue-500 ring-1 ring-blue-500' : 'border-slate-200'}`}
+          >
+            <div className="flex justify-between items-start gap-2">
+              <div>
+                <p className="font-mono font-bold text-blue-700">{t.tripCode}</p>
+                <p className="font-bold text-sm text-slate-900">{t.driverName} &bull; {t.vehicle?.registrationNumber}</p>
+                <p className="text-slate-500">{t.origin?.name} &rarr; {t.destination?.name}</p>
+              </div>
+              <span className="px-2 py-0.5 rounded bg-blue-50 text-blue-700 font-bold">{t.status}</span>
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t" onClick={(e) => e.stopPropagation()}>
+              <span className="font-semibold text-slate-700">
+                Camera: {t.sobrietyCheck?.status || 'Pending'}
+              </span>
+              <div className="flex gap-1.5">
+                {t.status !== 'Delivered' && (
+                  <button
+                    onClick={() => handleRequestCamera(t._id)}
+                    className="px-2.5 py-1.5 bg-slate-900 text-white rounded-lg font-semibold inline-flex items-center gap-1"
+                  >
+                    <Camera size={12} /> Ask Cam
+                  </button>
+                )}
+                <button onClick={() => handleDeleteTrip(t._id)} className="text-rose-600 bg-rose-50 p-1.5 rounded-lg">
+                  <Trash2 size={14} />
+                </button>
+              </div>
+            </div>
+          </div>
+        ))}
       </div>
     </div>
   );

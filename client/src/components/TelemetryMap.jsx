@@ -74,7 +74,7 @@ export default function TelemetryMap() {
         </div>
       </div>
 
-      <div className="h-[420px] rounded-xl overflow-hidden border">
+      <div className="h-[320px] sm:h-[420px] rounded-xl overflow-hidden border">
         <MapContainer center={livePos} zoom={10} style={{ height: '100%', width: '100%' }}>
           <TileLayer attribution="&copy; OpenStreetMap contributors" url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png" />
           <MapAutoBounds positions={coords} center={livePos} />

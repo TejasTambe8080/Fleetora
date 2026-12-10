@@ -14,9 +14,9 @@ export default function Parties() {
     try {
       setError('');
       const { data } = await nodeApi.get('/parties');
-      setParties(data);
+      setParties(Array.isArray(data) ? data : []);
     } catch (err) {
-      setError(err.response?.data?.error || 'Failed to load party records.');
+      setError(err.response?.data?.error || 'Failed to load customers & suppliers.');
     }
   };
 
@@ -45,7 +45,7 @@ export default function Parties() {
       setForm(EMPTY_FORM);
       loadParties();
     } catch (err) {
-      setError(err.response?.data?.error || 'Failed to save party.');
+      setError(err.response?.data?.error || 'Failed to save record.');
     }
   };
 
@@ -67,15 +67,15 @@ export default function Parties() {
       await nodeApi.delete(`/parties/${id}`);
       loadParties();
     } catch (err) {
-      setError(err.response?.data?.error || 'Failed to delete party.');
+      setError(err.response?.data?.error || 'Failed to delete record.');
     }
   };
 
   return (
     <div className="space-y-6">
-      <div className="bg-white p-6 rounded-2xl border shadow-sm">
-        <h2 className="text-lg font-bold mb-4 flex items-center gap-2">
-          <UserPlus size={18} className="text-indigo-600" /> {editingId ? 'Edit Party Record' : 'Add Raw Material Supplier or End-User Customer'}
+      <div className="bg-white p-5 sm:p-6 rounded-xl border border-slate-200 shadow-xs">
+        <h2 className="text-base sm:text-lg font-bold mb-4 flex items-center gap-2 text-slate-900">
+          <UserPlus size={18} className="text-blue-600" /> {editingId ? 'Update Customer / Supplier' : 'Add Customer or Material Supplier'}
         </h2>
 
         {error && (
@@ -84,42 +84,43 @@ export default function Parties() {
           </div>
         )}
 
-        <form onSubmit={handleSubmit} className="grid grid-cols-1 md:grid-cols-3 gap-3.5 text-sm">
-          <input required placeholder="Business / Customer Name" className="border p-2.5 rounded-lg" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
+        <form onSubmit={handleSubmit} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5 text-sm">
+          <input required placeholder="Business or Person Name" className="border p-2.5 rounded-lg" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
           <select className="border p-2.5 rounded-lg bg-white" value={form.partyType} onChange={(e) => setForm({ ...form, partyType: e.target.value })}>
-            <option value="Customer">End-User Customer (Sales)</option>
-            <option value="Supplier">Raw Material Supplier (Purchase)</option>
+            <option value="Customer">Customer (Buys from you)</option>
+            <option value="Supplier">Supplier (You buy from them)</option>
           </select>
           <input required placeholder="Phone Number" className="border p-2.5 rounded-lg" value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} />
-          <input type="email" placeholder="Billing Email (for Invoice PDF delivery)" className="border p-2.5 rounded-lg" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} />
-          <input placeholder="GSTIN (Optional)" className="border p-2.5 rounded-lg" value={form.gstin} onChange={(e) => setForm({ ...form, gstin: e.target.value })} />
-          <input required placeholder="Site / Office Address" className="border p-2.5 rounded-lg" value={form.address} onChange={(e) => setForm({ ...form, address: e.target.value })} />
-          <div className="md:col-span-3 flex gap-2 justify-end">
+          <input type="email" placeholder="Email (For sending PDF bills)" className="border p-2.5 rounded-lg" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} />
+          <input placeholder="GST Number (Optional)" className="border p-2.5 rounded-lg" value={form.gstin} onChange={(e) => setForm({ ...form, gstin: e.target.value })} />
+          <input required placeholder="Office / Site Address" className="border p-2.5 rounded-lg" value={form.address} onChange={(e) => setForm({ ...form, address: e.target.value })} />
+          <div className="sm:col-span-2 lg:col-span-3 flex gap-2 justify-end">
             {editingId && (
               <button type="button" onClick={() => { setEditingId(null); setForm(EMPTY_FORM); }} className="px-4 py-2 border rounded-lg text-xs font-semibold hover:bg-slate-50">
                 Cancel
               </button>
             )}
-            <button className="px-6 bg-indigo-600 text-white py-2.5 rounded-lg font-bold hover:bg-indigo-700 transition">
-              {editingId ? 'Update Party' : 'Save Party Record'}
+            <button className="w-full sm:w-auto px-6 bg-blue-600 text-white py-2.5 rounded-lg font-bold hover:bg-blue-700 transition">
+              {editingId ? 'Update Details' : 'Save Customer / Supplier'}
             </button>
           </div>
         </form>
       </div>
 
-      <div className="bg-white rounded-2xl border shadow-sm overflow-x-auto">
-        <div className="p-4 border-b font-bold flex items-center gap-2 text-slate-900">
-          <Users size={18} className="text-indigo-600" /> Party Accounting Ledger (CRUD)
+      {/* Desktop Table */}
+      <div className="hidden md:block bg-white rounded-xl border border-slate-200 shadow-xs overflow-x-auto">
+        <div className="p-4 border-b font-bold flex items-center gap-2 text-slate-900 text-sm">
+          <Users size={18} className="text-blue-600" /> Customers &amp; Suppliers Khata
         </div>
         <table className="w-full text-sm text-left">
           <thead className="bg-slate-50 text-slate-600 text-xs uppercase">
             <tr>
-              <th className="p-3.5">Party Name</th>
-              <th className="p-3.5">Role</th>
-              <th className="p-3.5">Contact & Email</th>
-              <th className="p-3.5 text-right">Billed</th>
+              <th className="p-3.5">Name</th>
+              <th className="p-3.5">Type</th>
+              <th className="p-3.5">Contact &amp; Email</th>
+              <th className="p-3.5 text-right">Total Bill</th>
               <th className="p-3.5 text-right">Paid</th>
-              <th className="p-3.5 text-right">Pending Due</th>
+              <th className="p-3.5 text-right">Balance Due</th>
               <th className="p-3.5 text-right">Actions</th>
             </tr>
           </thead>
@@ -136,12 +137,12 @@ export default function Parties() {
                   <p>{p.phone} {p.email ? `• ${p.email}` : ''}</p>
                   <p className="text-slate-400">{p.address}</p>
                 </td>
-                <td className="p-3.5 text-right">₹{p.totalBilled.toLocaleString('en-IN')}</td>
-                <td className="p-3.5 text-right text-emerald-600 font-medium">₹{p.totalPaid.toLocaleString('en-IN')}</td>
-                <td className="p-3.5 text-right font-bold text-rose-600">₹{p.pendingBalance.toLocaleString('en-IN')}</td>
+                <td className="p-3.5 text-right">₹{(p.totalBilled || 0).toLocaleString('en-IN')}</td>
+                <td className="p-3.5 text-right text-emerald-600 font-medium">₹{(p.totalPaid || 0).toLocaleString('en-IN')}</td>
+                <td className="p-3.5 text-right font-bold text-rose-600">₹{(p.pendingBalance || 0).toLocaleString('en-IN')}</td>
                 <td className="p-3.5 text-right">
                   <div className="inline-flex gap-1.5">
-                    <button onClick={() => startEdit(p)} className="p-1.5 text-slate-500 hover:text-indigo-600 rounded-lg hover:bg-slate-100"><Edit3 size={14} /></button>
+                    <button onClick={() => startEdit(p)} className="p-1.5 text-slate-500 hover:text-blue-600 rounded-lg hover:bg-slate-100"><Edit3 size={14} /></button>
                     <button onClick={() => handleDelete(p._id)} className="p-1.5 text-slate-500 hover:text-rose-600 rounded-lg hover:bg-rose-50"><Trash2 size={14} /></button>
                   </div>
                 </td>
@@ -149,6 +150,33 @@ export default function Parties() {
             ))}
           </tbody>
         </table>
+      </div>
+
+      {/* Mobile Cards */}
+      <div className="md:hidden space-y-3">
+        {parties.map((p) => (
+          <div key={p._id} className="bg-white p-4 rounded-xl border border-slate-200 shadow-xs space-y-2.5 text-xs">
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <p className="font-bold text-sm text-slate-900">{p.name}</p>
+                <p className="text-slate-500">{p.phone} {p.email ? `• ${p.email}` : ''}</p>
+                <p className="text-slate-400">{p.address}</p>
+              </div>
+              <span className={`px-2.5 py-0.5 rounded-full font-semibold ${p.partyType === 'Customer' ? 'bg-blue-100 text-blue-700' : 'bg-amber-100 text-amber-700'}`}>
+                {p.partyType}
+              </span>
+            </div>
+            <div className="grid grid-cols-3 gap-2 bg-slate-50 p-2.5 rounded-lg border">
+              <div><span className="text-slate-500">Total</span><p className="font-bold">₹{(p.totalBilled || 0).toLocaleString('en-IN')}</p></div>
+              <div><span className="text-slate-500">Paid</span><p className="font-bold text-emerald-600">₹{(p.totalPaid || 0).toLocaleString('en-IN')}</p></div>
+              <div><span className="text-slate-500">Due</span><p className="font-bold text-rose-600">₹{(p.pendingBalance || 0).toLocaleString('en-IN')}</p></div>
+            </div>
+            <div className="flex justify-end gap-2">
+              <button onClick={() => startEdit(p)} className="px-3 py-1.5 rounded-lg border text-slate-700 font-semibold flex items-center gap-1"><Edit3 size={12} /> Edit</button>
+              <button onClick={() => handleDelete(p._id)} className="px-3 py-1.5 rounded-lg bg-rose-50 text-rose-700 font-semibold flex items-center gap-1"><Trash2 size={12} /> Delete</button>
+            </div>
+          </div>
+        ))}
       </div>
     </div>
   );
