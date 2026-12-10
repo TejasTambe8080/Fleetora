@@ -84,14 +84,18 @@ export default function DriverPortal({ user }) {
 
   const sendLiveFrameToOwner = useCallback(async (tripId) => {
     if (!videoRef.current || !canvasRef.current || !tripId) return;
-    if (videoRef.current.readyState < 2) return;
+    if (videoRef.current.readyState < 2 || !videoRef.current.videoWidth || !videoRef.current.videoHeight) return;
     try {
+      const vw = videoRef.current.videoWidth;
+      const vh = videoRef.current.videoHeight;
+      const targetW = 360;
+      const targetH = Math.max(180, Math.round((vh / vw) * targetW));
       const canvas = canvasRef.current;
-      canvas.width = 320;
-      canvas.height = 240;
+      canvas.width = targetW;
+      canvas.height = targetH;
       const ctx = canvas.getContext('2d');
-      ctx.drawImage(videoRef.current, 0, 0, 320, 240);
-      const frame = canvas.toDataURL('image/jpeg', 0.65);
+      ctx.drawImage(videoRef.current, 0, 0, targetW, targetH);
+      const frame = canvas.toDataURL('image/jpeg', 0.7);
       await nodeApi.post(`/trips/${tripId}/live-frame`, { frame, active: true });
     } catch {
       // ignore transient frame drop
@@ -140,21 +144,30 @@ export default function DriverPortal({ user }) {
 
   const runLiveVideoBurstCheck = async () => {
     if (!videoRef.current || !canvasRef.current || !currentTrip) return;
+    if (videoRef.current.readyState < 2 || !videoRef.current.videoWidth || !videoRef.current.videoHeight) {
+      setError('Camera is still warming up. Wait 1 second and try again.');
+      return;
+    }
     setLoading(true);
     setError('');
     try {
+      const vw = videoRef.current.videoWidth;
+      const vh = videoRef.current.videoHeight;
+      const targetW = Math.min(640, vw);
+      const targetH = Math.max(240, Math.round((vh / vw) * targetW));
       const canvas = canvasRef.current;
-      canvas.width = 480;
-      canvas.height = 360;
+      canvas.width = targetW;
+      canvas.height = targetH;
       const ctx = canvas.getContext('2d');
       const frames = [];
+      const totalFrames = 8;
 
-      for (let i = 0; i < 5; i++) {
-        ctx.drawImage(videoRef.current, 0, 0, 480, 360);
-        const snap = canvas.toDataURL('image/jpeg', 0.85);
+      for (let i = 0; i < totalFrames; i++) {
+        ctx.drawImage(videoRef.current, 0, 0, targetW, targetH);
+        const snap = canvas.toDataURL('image/jpeg', 0.88);
         frames.push(snap);
-        if (i === 4) setPreviewUrl(snap);
-        if (i < 4) await new Promise((r) => setTimeout(r, 320));
+        if (i === totalFrames - 1) setPreviewUrl(snap);
+        if (i < totalFrames - 1) await new Promise((r) => setTimeout(r, 300));
       }
 
       await nodeApi.post(`/trips/${currentTrip._id}/verify-driver`, { frames });
@@ -437,7 +450,7 @@ export default function DriverPortal({ user }) {
                     onClick={runLiveVideoBurstCheck}
                     className="w-full bg-blue-600 hover:bg-blue-700 text-white py-2.5 rounded-lg text-xs font-bold"
                   >
-                    {loading ? 'Capturing 5 Frames & Running AI...' : 'Capture Photos & Run AI Safety Check'}
+                    {loading ? 'Capturing 8 Frames & Running AI...' : 'Capture Photos & Run AI Safety Check'}
                   </button>
                 </div>
               )}

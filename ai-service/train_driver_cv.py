@@ -42,7 +42,8 @@ def train_sobriety_classifier():
     sober_paths = glob.glob("dataset/sober/*.*")
 
     X, y = [], []
-    if len(drunk_paths) >= 5 and len(sober_paths) >= 5:
+    has_real_image_dataset = len(drunk_paths) >= 5 and len(sober_paths) >= 5
+    if has_real_image_dataset:
         dataset_source = (
             f"Kaggle Facial Sobriety & Drowsiness Image Dataset "
             f"({len(sober_paths)} Sober, {len(drunk_paths)} Drunk/Fatigued images)"
@@ -103,8 +104,9 @@ def train_sobriety_classifier():
     preds = clf.predict(X_test)
     probs = clf.predict_proba(X_test)[:, 1]
     metrics = {
-        "model_name": "Driver Sobriety, Eye-Openness & Facial Expression Classifier (Random Forest + OpenCV Haar)",
+        "model_name": "Driver Sobriety, Eye-Openness & Facial Expression Classifier (OpenCV Structural Iris + Random Forest)",
         "dataset_source": dataset_source,
+        "has_real_image_dataset": bool(has_real_image_dataset),
         "features_used": [
             "Facial Flush Differential (R-G)",
             "Skin Hue Variance",

@@ -390,7 +390,7 @@ router.post('/test-gemini', protect, authorizeRoles('owner'), async (req, res) =
 router.get('/drivers', protect, authorizeRoles('owner'), async (req, res) => {
   try {
     const [drivers, trips] = await Promise.all([
-      User.find({ role: 'driver', owner: req.user._id }).select('-password -preferences').sort({ createdAt: -1 }),
+      User.find(User.ownerDriversFilter(req.user._id)).select('-password -preferences').sort({ createdAt: -1 }),
       Trip.find({ owner: req.user._id }).select('driver status sobrietyCheck.status')
     ]);
 

@@ -29,7 +29,14 @@ const INITIAL_FORM = {
   tollAndMiscCost: 1200
 };
 
-export default function RoutePlanner() {
+function extractList(data, nestedKey) {
+  if (Array.isArray(data)) return data;
+  if (nestedKey && Array.isArray(data?.[nestedKey])) return data[nestedKey];
+  if (Array.isArray(data?.data)) return data.data;
+  return [];
+}
+
+export default function RoutePlanner({ onNavigate }) {
   const [vehicles, setVehicles] = useState([]);
   const [drivers, setDrivers] = useState([]);
   const [suppliers, setSuppliers] = useState([]);
@@ -37,9 +44,20 @@ export default function RoutePlanner() {
   const [trips, setTrips] = useState([]);
   const [activeTrip, setActiveTrip] = useState(null);
   const [editingTripId, setEditingTripId] = useState(null);
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [submitting, setSubmitting] = useState(false);
+
+  const [showQuickDriver, setShowQuickDriver] = useState(false);
+  const [savingQuickDriver, setSavingQuickDriver] = useState(false);
+  const [quickDriver, setQuickDriver] = useState({
+    name: '',
+    email: '',
+    phone: '',
+    licenseNumber: '',
+    password: ''
+  });
 
   const [quickPartyType, setQuickPartyType] = useState(null); // 'Supplier' | 'Customer' | null
   const [quickParty, setQuickParty] = useState({ name: '', phone: '', email: '', address: '' });
@@ -47,18 +65,30 @@ export default function RoutePlanner() {
   const [form, setForm] = useState(INITIAL_FORM);
 
   const loadAll = async () => {
+    setLoading(true);
+    setError('');
     try {
-      setError('');
-      const [vRes, dRes, pRes, tRes] = await Promise.all([
+      const [vSettled, dSettledPrimary, pSettled, tSettled] = await Promise.allSettled([
         nodeApi.get('/vehicles'),
         nodeApi.get('/drivers'),
         nodeApi.get('/parties'),
         nodeApi.get('/trips')
       ]);
-      const vList = Array.isArray(vRes.data) ? vRes.data : [];
-      const dList = Array.isArray(dRes.data) ? dRes.data : [];
-      const pList = Array.isArray(pRes.data) ? pRes.data : [];
-      const tList = Array.isArray(tRes.data) ? tRes.data : [];
+
+      let dSettled = dSettledPrimary;
+      if (dSettled.status === 'rejected') {
+        try {
+          const fallbackRes = await nodeApi.get('/auth/drivers');
+          dSettled = { status: 'fulfilled', value: fallbackRes };
+        } catch {
+          // Keep original rejection so error banner surfaces it
+        }
+      }
+
+      const vList = vSettled.status === 'fulfilled' ? extractList(vSettled.value.data) : [];
+      const dList = dSettled.status === 'fulfilled' ? extractList(dSettled.value.data, 'drivers') : [];
+      const pList = pSettled.status === 'fulfilled' ? extractList(pSettled.value.data) : [];
+      const tList = tSettled.status === 'fulfilled' ? extractList(tSettled.value.data) : [];
 
       setVehicles(vList);
       setDrivers(dList);
@@ -68,12 +98,17 @@ export default function RoutePlanner() {
 
       setForm((f) => ({
         ...f,
-        vehicleId: f.vehicleId || vList[0]?._id || '',
-        driverId: f.driverId || dList[0]?._id || ''
+        vehicleId: vList.some((v) => v._id === f.vehicleId) ? f.vehicleId : (vList[0]?._id || ''),
+        driverId: dList.some((d) => d._id === f.driverId) ? f.driverId : (dList[0]?._id || '')
       }));
       setActiveTrip((prev) => (prev ? tList.find((t) => t._id === prev._id) || tList[0] || null : tList[0] || null));
-    } catch (err) {
-      setError(err.response?.data?.error || 'Failed to load routing data.');
+
+      const firstFailed = [dSettled, vSettled, pSettled, tSettled].find((r) => r.status === 'rejected');
+      if (firstFailed) {
+        setError(firstFailed.reason?.response?.data?.error || 'Failed to load some routing data.');
+      }
+    } finally {
+      setLoading(false);
     }
   };
 
@@ -119,13 +154,44 @@ export default function RoutePlanner() {
     }
   };
 
+  const handleQuickAddDriver = async () => {
+    if (!quickDriver.name.trim() || !quickDriver.email.trim()) {
+      setError('Driver name and email are required.');
+      return;
+    }
+    setError('');
+    setNotice('');
+    setSavingQuickDriver(true);
+    try {
+      const { data } = await nodeApi.post('/drivers', {
+        name: quickDriver.name.trim(),
+        email: quickDriver.email.trim(),
+        phone: quickDriver.phone.trim(),
+        licenseNumber: quickDriver.licenseNumber.trim(),
+        ...(quickDriver.password ? { password: quickDriver.password } : {})
+      });
+      const created = data.driver || data;
+      if (created?._id) {
+        setDrivers((prev) => [created, ...prev.filter((d) => d._id !== created._id)]);
+        setForm((f) => ({ ...f, driverId: created._id }));
+      }
+      setQuickDriver({ name: '', email: '', phone: '', licenseNumber: '', password: '' });
+      setShowQuickDriver(false);
+      setNotice(data.message || `Added new driver: ${created?.name || quickDriver.name}`);
+    } catch (err) {
+      setError(err.response?.data?.error || 'Failed to add driver.');
+    } finally {
+      setSavingQuickDriver(false);
+    }
+  };
+
   const startEditTrip = (t) => {
     setEditingTripId(t._id);
     setActiveTrip(t);
     setError('');
     setNotice('');
     setForm({
-      driverId: t.driver || '',
+      driverId: t.driver?._id || t.driver || '',
       vehicleId: t.vehicle?._id || '',
       supplierId: t.supplier?._id || '',
       customerId: t.customer?._id || '',
@@ -275,20 +341,116 @@ export default function RoutePlanner() {
 
           <form onSubmit={handleOptimizeOrUpdate} className="space-y-3 text-sm">
             <div>
-              <label className="text-xs font-semibold text-slate-600">Select Driver *</label>
+              <div className="flex items-center justify-between">
+                <label className="text-xs font-semibold text-slate-600">Select Driver *</label>
+                <button
+                  type="button"
+                  onClick={() => setShowQuickDriver((prev) => !prev)}
+                  className="text-[11px] font-bold text-blue-600 hover:underline flex items-center gap-1"
+                >
+                  <UserPlus size={12} /> + New Driver
+                </button>
+              </div>
               <select
                 required
                 className="border p-2.5 rounded-lg w-full mt-1 bg-white"
                 value={form.driverId}
                 onChange={(e) => setForm({ ...form, driverId: e.target.value })}
               >
-                <option value="">-- Choose Your Driver --</option>
+                <option value="">
+                  {loading
+                    ? '-- Loading drivers... --'
+                    : drivers.length === 0
+                      ? '-- No drivers available --'
+                      : '-- Choose Your Driver --'}
+                </option>
                 {drivers.map((d) => (
                   <option key={d._id} value={d._id}>
                     {d.name} ({d.email})
                   </option>
                 ))}
               </select>
+
+              {!loading && drivers.length === 0 && !showQuickDriver && (
+                <div className="mt-1.5 p-2.5 rounded-lg bg-amber-50 border border-amber-200 text-[11px] text-amber-900 flex flex-wrap items-center justify-between gap-2">
+                  <span>No drivers found under your business.</span>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setShowQuickDriver(true)}
+                      className="font-bold text-blue-700 hover:underline"
+                    >
+                      + Add Driver Now
+                    </button>
+                    {onNavigate && (
+                      <button
+                        type="button"
+                        onClick={() => onNavigate('drivers')}
+                        className="font-bold text-slate-700 hover:underline"
+                      >
+                        Open My Drivers
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {showQuickDriver && (
+                <div className="mt-2 p-3 bg-blue-50/70 border border-blue-200 rounded-xl space-y-2 text-xs">
+                  <div className="flex items-center justify-between">
+                    <p className="font-bold text-blue-900">Quick Add New Driver</p>
+                    <button
+                      type="button"
+                      onClick={() => setShowQuickDriver(false)}
+                      className="text-slate-500 hover:text-slate-800 font-semibold"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                  <input
+                    placeholder="Driver Full Name *"
+                    className="border bg-white p-2 rounded-lg w-full"
+                    value={quickDriver.name}
+                    onChange={(e) => setQuickDriver({ ...quickDriver, name: e.target.value })}
+                  />
+                  <input
+                    type="email"
+                    placeholder="Driver Email (for login & invite) *"
+                    className="border bg-white p-2 rounded-lg w-full"
+                    value={quickDriver.email}
+                    onChange={(e) => setQuickDriver({ ...quickDriver, email: e.target.value })}
+                  />
+                  <div className="grid grid-cols-2 gap-2">
+                    <input
+                      placeholder="Mobile Number"
+                      className="border bg-white p-2 rounded-lg"
+                      value={quickDriver.phone}
+                      onChange={(e) => setQuickDriver({ ...quickDriver, phone: e.target.value })}
+                    />
+                    <input
+                      placeholder="License No."
+                      className="border bg-white p-2 rounded-lg"
+                      value={quickDriver.licenseNumber}
+                      onChange={(e) => setQuickDriver({ ...quickDriver, licenseNumber: e.target.value })}
+                    />
+                  </div>
+                  <input
+                    type="password"
+                    placeholder="Password (optional, auto-generated if blank)"
+                    className="border bg-white p-2 rounded-lg w-full"
+                    value={quickDriver.password}
+                    onChange={(e) => setQuickDriver({ ...quickDriver, password: e.target.value })}
+                  />
+                  <button
+                    type="button"
+                    disabled={savingQuickDriver}
+                    onClick={handleQuickAddDriver}
+                    className="w-full py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg font-bold disabled:opacity-60"
+                  >
+                    {savingQuickDriver ? 'Saving...' : 'Save & Select Driver'}
+                  </button>
+                </div>
+              )}
             </div>
 
             <div>

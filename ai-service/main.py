@@ -44,10 +44,26 @@ risk_model = joblib.load("models/payment_risk.pkl")
 maint_model = joblib.load("models/maintenance_predictor.pkl")
 sobriety_model = joblib.load("models/driver_sobriety_cv.pkl")
 
+
+def _load_has_real_cv_dataset() -> bool:
+    try:
+        with open("models/cv_metrics.json") as f:
+            return bool(json.load(f).get("has_real_image_dataset", False))
+    except Exception:
+        return False
+
+
+has_real_cv_dataset = _load_has_real_cv_dataset()
+
 face_cascade = cv2.CascadeClassifier(cv2.data.haarcascades + "haarcascade_frontalface_default.xml")
+face_alt2_cascade = cv2.CascadeClassifier(cv2.data.haarcascades + "haarcascade_frontalface_alt2.xml")
 eye_cascade = cv2.CascadeClassifier(cv2.data.haarcascades + "haarcascade_eye.xml")
 eye_glasses_cascade = cv2.CascadeClassifier(cv2.data.haarcascades + "haarcascade_eye_tree_eyeglasses.xml")
+left_eye_split_cascade = cv2.CascadeClassifier(cv2.data.haarcascades + "haarcascade_lefteye_2splits.xml")
+right_eye_split_cascade = cv2.CascadeClassifier(cv2.data.haarcascades + "haarcascade_righteye_2splits.xml")
 smile_cascade = cv2.CascadeClassifier(cv2.data.haarcascades + "haarcascade_smile.xml")
+_clahe_face = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8))
+_clahe_eye = cv2.createCLAHE(clipLimit=2.4, tileGridSize=(4, 4))
 
 
 class SobrietyRequest(BaseModel):
@@ -56,7 +72,7 @@ class SobrietyRequest(BaseModel):
 
 
 class SobrietyBurstRequest(BaseModel):
-    frames: List[str] = Field(min_length=1, max_length=8)
+    frames: List[str] = Field(min_length=1, max_length=12)
     past_alerts: int = 0
 
 
@@ -111,73 +127,146 @@ def decode_base64_frame(image_base64: str):
     return cv2.imdecode(np_arr, cv2.IMREAD_COLOR)
 
 
-def is_genuine_open_eye(raw_eye_patch: np.ndarray) -> bool:
-    """Verify an eye ROI shows real open-eye structure (sclera + dark iris/pupil contrast), rejecting closed eyelids."""
-    if raw_eye_patch is None or raw_eye_patch.size == 0:
-        return False
-    eh, ew = raw_eye_patch.shape[:2]
+def score_eye_patch(patch_gray: np.ndarray) -> tuple[float, dict]:
+    """Measure structural eye openness: dark central iris flanked by brighter sclera & circular vertical edges."""
+    if patch_gray is None or patch_gray.size == 0:
+        return 0.0, {}
+    eh, ew = patch_gray.shape[:2]
     if eh < 10 or ew < 10:
-        return False
-    # Inner region excludes brow hair above and cheek border below
-    inner = raw_eye_patch[int(eh * 0.22) : int(eh * 0.80), int(ew * 0.16) : int(ew * 0.84)]
-    if inner.size < 25:
-        return False
-    p10, p90 = np.percentile(inner, [10, 90])
-    dyn_range = float(p90 - p10)
-    patch_std = float(np.std(inner))
-    # Center pupil band vs outer sclera/corner pixels
-    ih, iw = inner.shape
-    pupil_box = inner[int(ih * 0.25) : int(ih * 0.78), int(iw * 0.28) : int(iw * 0.72)]
-    if pupil_box.size == 0:
-        return False
-    pupil_dark_diff = float(np.percentile(inner, 85) - np.percentile(pupil_box, 20))
-    return patch_std >= 14.0 and dyn_range >= 38.0 and pupil_dark_diff >= 32.0
+        return 0.0, {}
+
+    resized = cv2.resize(patch_gray, (48, 40), interpolation=cv2.INTER_AREA)
+    clahe = _clahe_eye.apply(resized)
+    # Eyeball strip excludes eyebrow above and cheek below
+    band = clahe[11:33, 6:42].astype(np.float32)  # 22 x 36
+    bh, bw = band.shape
+
+    mid = band[3 : bh - 3, :]
+    # 25th-percentile profile follows curved lash creases so closed lashes darken ALL columns
+    col_p25 = np.percentile(mid, 25, axis=0)
+    col_mean = np.mean(mid, axis=0)
+    col_prof = 0.55 * col_p25 + 0.45 * col_mean
+
+    iris_w = 10
+    best_c = min(range(6, bw - iris_w - 6), key=lambda c: float(np.mean(col_prof[c : c + iris_w])))
+    iris_val = float(np.mean(col_prof[best_c : best_c + iris_w]))
+    left_sclera = float(np.mean(col_prof[max(0, best_c - 8) : best_c]))
+    right_sclera = float(np.mean(col_prof[best_c + iris_w : min(bw, best_c + iris_w + 8)]))
+    flank_min_diff = min(left_sclera - iris_val, right_sclera - iris_val)
+    flank_avg_diff = 0.5 * (left_sclera + right_sclera) - iris_val
+
+    roi = band[2 : bh - 2, max(0, best_c - 5) : min(bw, best_c + iris_w + 5)]
+    gx = np.abs(cv2.Sobel(roi, cv2.CV_32F, 1, 0, ksize=3))
+    gy = np.abs(cv2.Sobel(roi, cv2.CV_32F, 0, 1, ksize=3))
+    gx_gy_ratio = float(np.mean(gx) / (np.mean(gy) + 1e-5))
+
+    thresh = float(np.percentile(band, 26))
+    dark_mask = band <= thresh
+    iris_col_dark_rows = float(np.mean(dark_mask[:, best_c : best_c + iris_w]))
+    left_flank_mask = dark_mask[:, : max(1, best_c - 2)]
+    right_flank_mask = dark_mask[:, min(bw - 1, best_c + iris_w + 2) :]
+    flank_dark_rows = float(np.mean(np.hstack([left_flank_mask, right_flank_mask])))
+    iris_concentration = iris_col_dark_rows - flank_dark_rows
+
+    s_flank = float(np.clip((flank_avg_diff - 8.0) / 26.0, 0.0, 1.0))
+    s_min = float(np.clip((flank_min_diff - 2.0) / 20.0, 0.0, 1.0))
+    s_gxgy = float(np.clip((gx_gy_ratio - 0.36) / 0.42, 0.0, 1.0))
+    s_conc = float(np.clip((iris_concentration - 0.08) / 0.30, 0.0, 1.0))
+    score = float(0.30 * s_flank + 0.25 * s_min + 0.20 * s_gxgy + 0.25 * s_conc)
+    return round(score, 3), {
+        "flank_avg": round(flank_avg_diff, 1),
+        "flank_min": round(flank_min_diff, 1),
+        "gx_gy": round(gx_gy_ratio, 2),
+        "conc": round(iris_concentration, 2),
+    }
 
 
-def count_open_eyes(roi_gray_eq: np.ndarray, roi_gray_raw: np.ndarray, w: int, h: int) -> tuple[int, float]:
-    """Detect genuinely open eyes inside left & right orbital bands and measure closed-eyelid contrast."""
-    y1, y2 = int(h * 0.18), int(h * 0.50)
-    left_x1, left_x2 = int(w * 0.08), int(w * 0.52)
-    right_x1, right_x2 = int(w * 0.48), int(w * 0.92)
-    min_sz = (max(14, int(w * 0.11)), max(12, int(h * 0.08)))
+def score_eye_side(roi_gray_clahe: np.ndarray, roi_gray_raw: np.ndarray, w: int, h: int, side: str) -> tuple[bool, float]:
+    """Locate and score left or right eye using Haar cascades + vertically-aligned orbital fallback."""
+    y1, y2 = int(h * 0.18), int(h * 0.56)
+    if side == "left":
+        sx1, sx2 = int(w * 0.08), int(w * 0.49)
+        split_cascade = left_eye_split_cascade
+        ax1, ax2 = int(w * 0.14), int(w * 0.44)
+    else:
+        sx1, sx2 = int(w * 0.51), int(w * 0.92)
+        split_cascade = right_eye_split_cascade
+        ax1, ax2 = int(w * 0.56), int(w * 0.86)
 
-    open_eyes = 0
-    for sx1, sx2 in ((left_x1, left_x2), (right_x1, right_x2)):
-        zone_eq = roi_gray_eq[y1:y2, sx1:sx2]
-        zone_raw = roi_gray_raw[y1:y2, sx1:sx2]
-        if zone_eq.size == 0:
-            continue
+    zone_eq = roi_gray_clahe[y1:y2, sx1:sx2]
+    zone_raw = roi_gray_raw[y1:y2, sx1:sx2]
+    min_sz = (max(12, int(w * 0.10)), max(10, int(h * 0.07)))
 
-        candidates = eye_cascade.detectMultiScale(zone_eq, scaleFactor=1.08, minNeighbors=5, minSize=min_sz)
-        if len(candidates) == 0:
-            candidates = eye_glasses_cascade.detectMultiScale(zone_eq, scaleFactor=1.08, minNeighbors=6, minSize=min_sz)
+    best_score = 0.0
+    best_is_open = False
 
-        side_open = False
-        for (ex, ey, ew, eh) in candidates:
-            patch_raw = zone_raw[ey : ey + eh, ex : ex + ew]
-            if is_genuine_open_eye(patch_raw):
-                side_open = True
-                break
-        if side_open:
-            open_eyes += 1
+    if zone_eq.size > 0:
+        for cascade, is_open_cascade in (
+            (eye_cascade, True),
+            (eye_glasses_cascade, True),
+            (split_cascade, False),
+        ):
+            candidates = cascade.detectMultiScale(zone_eq, scaleFactor=1.05, minNeighbors=3, minSize=min_sz)
+            for (ex, ey, ew, eh) in candidates:
+                cy_rel = (y1 + ey + eh * 0.5) / max(h, 1)
+                aspect = ew / max(eh, 1)
+                if not (0.21 <= cy_rel <= 0.50 and 0.65 <= aspect <= 3.2):
+                    continue
+                patch_raw = zone_raw[ey : ey + eh, ex : ex + ew]
+                sc, dbg = score_eye_patch(patch_raw)
+                min_sc = 0.38 if is_open_cascade else 0.44
+                min_flank = 10.0 if is_open_cascade else 12.0
+                min_conc = 0.12 if is_open_cascade else 0.14
+                is_open = sc >= min_sc and dbg.get("flank_avg", 0.0) >= min_flank and dbg.get("conc", 0.0) >= min_conc
+                if sc > best_score:
+                    best_score = sc
+                if is_open:
+                    best_is_open = True
 
-    # Measure raw contrast across the eye strip (closed eyelids are flat low-contrast skin)
+    # Vertically-aligned orbital fallback (with Haar-like top/bottom padding so eyebrow stays above band)
+    for center_y_ratio in (0.30, 0.34, 0.38, 0.42):
+        ay1 = max(0, int(h * (center_y_ratio - 0.125)))
+        ay2 = min(h, int(h * (center_y_ratio + 0.125)))
+        if ay2 - ay1 >= 12 and ax2 - ax1 >= 12:
+            sc_a, dbg_a = score_eye_patch(roi_gray_raw[ay1:ay2, ax1:ax2])
+            if sc_a > best_score:
+                best_score = sc_a
+            if sc_a >= 0.45 and dbg_a.get("flank_avg", 0.0) >= 12.0 and dbg_a.get("conc", 0.0) >= 0.14:
+                best_is_open = True
+
+    return best_is_open, round(best_score, 3)
+
+
+def count_open_eyes(roi_gray_clahe: np.ndarray, roi_gray_raw: np.ndarray, w: int, h: int) -> tuple[int, float, float]:
+    """Return open eye count (0-2), average eye openness score [0-1], and raw eye strip contrast."""
+    left_open, left_score = score_eye_side(roi_gray_clahe, roi_gray_raw, w, h, "left")
+    right_open, right_score = score_eye_side(roi_gray_clahe, roi_gray_raw, w, h, "right")
+    open_eyes = int(left_open) + int(right_open)
+    avg_open_score = round(0.5 * (left_score + right_score), 3)
+
     raw_eye_strip = roi_gray_raw[int(h * 0.24) : int(h * 0.44), int(w * 0.15) : int(w * 0.85)]
     raw_strip_std = float(np.std(raw_eye_strip) / 255.0) if raw_eye_strip.size > 0 else 0.0
-    return open_eyes, raw_strip_std
+    return open_eyes, avg_open_score, raw_strip_std
 
 
 def analyze_driver_frame(frame_bgr: np.ndarray, past_alerts: int = 0) -> dict:
-    """Analyze face, open vs closed eyes (sleeping/drowsiness), expression, and trained RF sobriety score."""
+    """Analyze face, open vs closed eyes (iris/sclera geometry), lighting quality, and sobriety/alertness."""
     gray = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2GRAY)
-    gray_eq = cv2.equalizeHist(gray)
+    gray_clahe = _clahe_face.apply(gray)
 
-    faces = face_cascade.detectMultiScale(gray_eq, scaleFactor=1.15, minNeighbors=4, minSize=(48, 48))
+    faces = face_cascade.detectMultiScale(gray_clahe, scaleFactor=1.1, minNeighbors=4, minSize=(48, 48))
+    if len(faces) == 0:
+        faces = face_alt2_cascade.detectMultiScale(gray_clahe, scaleFactor=1.1, minNeighbors=4, minSize=(48, 48))
+    if len(faces) == 0:
+        gray_eq = cv2.equalizeHist(gray)
+        faces = face_cascade.detectMultiScale(gray_eq, scaleFactor=1.15, minNeighbors=4, minSize=(48, 48))
+
     if len(faces) == 0:
         return {
             "verified": False,
             "face_detected": False,
             "detected_eyes": 0,
+            "eye_openness": 0.0,
             "smile_detected": False,
             "facial_expression": "No Face Visible",
             "driver_behavior": "Camera Obstructed / Driver Not Framed",
@@ -189,13 +278,30 @@ def analyze_driver_frame(frame_bgr: np.ndarray, past_alerts: int = 0) -> dict:
         }
 
     x, y, w, h = sorted(faces, key=lambda f: f[2] * f[3], reverse=True)[0]
-    roi_gray_eq = gray_eq[y : y + h, x : x + w]
+    roi_gray_clahe = gray_clahe[y : y + h, x : x + w]
     roi_gray_raw = gray[y : y + h, x : x + w]
     roi_bgr = frame_bgr[y : y + h, x : x + w]
 
-    eye_count, raw_eye_strip_std = count_open_eyes(roi_gray_eq, roi_gray_raw, w, h)
+    mean_luma = float(np.mean(roi_gray_raw))
+    if mean_luma < 26.0:
+        return {
+            "verified": False,
+            "face_detected": True,
+            "detected_eyes": 0,
+            "eye_openness": 0.0,
+            "smile_detected": False,
+            "facial_expression": "Low Lighting / Camera Too Dark",
+            "driver_behavior": "NOT CLEAR — Turn on cabin light and face the camera",
+            "redness_score": 0.0,
+            "eye_contrast": 0.0,
+            "drunk_probability": 0.60,
+            "confidence": 0.78,
+            "status": "NOT VERIFIED — Lighting is too dark to inspect your eyes. Turn on cabin light and retry.",
+        }
 
-    lower_face_gray = roi_gray_eq[int(h * 0.45) : h, :]
+    eye_count, avg_open_score, raw_eye_strip_std = count_open_eyes(roi_gray_clahe, roi_gray_raw, w, h)
+
+    lower_face_gray = roi_gray_clahe[int(h * 0.45) : h, :]
     smiles = smile_cascade.detectMultiScale(lower_face_gray, scaleFactor=1.6, minNeighbors=18, minSize=(22, 22))
     smile_detected = len(smiles) > 0
 
@@ -204,34 +310,32 @@ def analyze_driver_frame(frame_bgr: np.ndarray, past_alerts: int = 0) -> dict:
     redness_index = float(feats[0])
     eye_contrast = max(float(feats[2]), raw_eye_strip_std)
 
-    ml_probs = sobriety_model.predict_proba(feats.reshape(1, -1))[0]
-    ml_drunk_prob = float(ml_probs[1])
+    eye_closure_risk = float(np.clip((0.55 - avg_open_score) / 0.40, 0.0, 1.0))
+    flush_penalty = max(0.0, (redness_index - 0.17) * 1.1)
+    history_penalty = min(0.06, max(0, min(past_alerts, 2)) * 0.02)
 
-    # Calibrated fusion: BOTH eyes must be visibly open; closed/sleeping eyes ALWAYS trigger unsafe block
-    if eye_count >= 2 and raw_eye_strip_std >= 0.06:
-        eye_adjustment = -0.24
-    elif eye_count == 1:
-        eye_adjustment = 0.25
+    if has_real_cv_dataset:
+        ml_drunk_prob = float(sobriety_model.predict_proba(feats.reshape(1, -1))[0][1])
+        base_risk = 0.40 * ml_drunk_prob + 0.45 * eye_closure_risk + flush_penalty + history_penalty
     else:
-        eye_adjustment = 0.52
+        # Use calibrated CV geometry instead of synthetic-noise histogram splits
+        base_risk = 0.06 + 0.34 * eye_closure_risk + flush_penalty + history_penalty
 
-    flush_penalty = max(0.0, (redness_index - 0.13) * 1.4)
-    history_penalty = min(0.12, max(0, past_alerts) * 0.03)
-    combined_drunk_prob = min(0.98, max(0.03, 0.50 * ml_drunk_prob + eye_adjustment + flush_penalty + history_penalty))
+    combined_drunk_prob = float(min(0.97, max(0.03, base_risk)))
 
     if eye_count == 0:
-        combined_drunk_prob = max(combined_drunk_prob, 0.88)
+        combined_drunk_prob = max(combined_drunk_prob, round(min(0.95, 0.92 - 0.25 * avg_open_score), 3))
         facial_expression = "Eyes Closed / Sleeping Detected"
         driver_behavior = "NOT SAFE FOR DRIVING — Drowsiness / Closed Eyes Detected"
         verified = False
     elif eye_count == 1:
-        combined_drunk_prob = max(combined_drunk_prob, 0.72)
+        combined_drunk_prob = max(combined_drunk_prob, round(min(0.86, 0.80 - 0.25 * avg_open_score), 3))
         facial_expression = "One Eye Closed / Squinting"
-        driver_behavior = "NOT SAFE FOR DRIVING — Eyes Not Clearly Open & Alert"
+        driver_behavior = "NOT SAFE FOR DRIVING — Keep Both Eyes Clearly Open"
         verified = False
     elif combined_drunk_prob >= 0.54:
-        facial_expression = "Flushed / Droopy Eyelids"
-        driver_behavior = "NOT SAFE FOR DRIVING — Possible Intoxication or Impairment"
+        facial_expression = "Flushed / Fatigued Appearance"
+        driver_behavior = "NOT SAFE FOR DRIVING — Possible Fatigue or Impairment"
         verified = False
     elif smile_detected:
         facial_expression = "Alert & Smiling (Both Eyes Open)"
@@ -253,6 +357,7 @@ def analyze_driver_frame(frame_bgr: np.ndarray, past_alerts: int = 0) -> dict:
         "verified": verified,
         "face_detected": True,
         "detected_eyes": eye_count,
+        "eye_openness": avg_open_score,
         "smile_detected": smile_detected,
         "facial_expression": facial_expression,
         "driver_behavior": driver_behavior,
@@ -326,24 +431,37 @@ def verify_sobriety_burst(req: SobrietyBurstRequest):
 
     avg_drunk_prob = float(np.mean([r["drunk_probability"] for r in face_frames]))
     avg_redness = float(np.mean([r["redness_score"] for r in face_frames]))
+    avg_openness = float(np.mean([r.get("eye_openness", 0.0) for r in face_frames]))
     median_eyes = int(np.median([r["detected_eyes"] for r in face_frames]))
-    closed_frames = sum(1 for r in face_frames if r["detected_eyes"] < 2)
+    closed_frames = sum(1 for r in face_frames if r["detected_eyes"] == 0)
+    not_both_open_frames = sum(1 for r in face_frames if r["detected_eyes"] < 2)
     closed_ratio = closed_frames / len(face_frames)
+    not_both_open_ratio = not_both_open_frames / len(face_frames)
     smile_any = any(r["smile_detected"] for r in face_frames)
-    top_expr = Counter(r["facial_expression"] for r in face_frames).most_common(1)[0][0]
-    top_behavior = Counter(r["driver_behavior"] for r in face_frames).most_common(1)[0][0]
+    dark_frames = sum(1 for r in face_frames if r["facial_expression"] == "Low Lighting / Camera Too Dark")
 
-    if median_eyes < 2 or closed_ratio >= 0.4:
+    if dark_frames >= len(face_frames) * 0.6:
+        return {
+            **face_frames[0],
+            "frames_analyzed": len(results),
+        }
+
+    # Allow natural blinking (~1-2 frames in an 8-frame burst); flag only sustained eye closure
+    if median_eyes < 2 or closed_ratio >= 0.50 or not_both_open_ratio >= 0.65:
         verified = False
-        avg_drunk_prob = max(avg_drunk_prob, 0.85)
-        if median_eyes == 0:
+        avg_drunk_prob = max(avg_drunk_prob, round(min(0.95, 0.90 - 0.25 * avg_openness), 3))
+        if median_eyes == 0 or closed_ratio >= 0.50:
             top_expr = "Eyes Closed / Sleeping Detected"
             top_behavior = "NOT SAFE FOR DRIVING — Drowsiness / Closed Eyes Detected"
         else:
             top_expr = "Partial Eye Closure / Drowsy"
             top_behavior = "NOT SAFE FOR DRIVING — Keep Both Eyes Clearly Open"
     else:
+        open_frames = [r for r in face_frames if r["detected_eyes"] == 2]
+        avg_drunk_prob = float(np.mean([r["drunk_probability"] for r in open_frames]))
         verified = avg_drunk_prob < 0.54
+        top_expr = Counter(r["facial_expression"] for r in open_frames).most_common(1)[0][0]
+        top_behavior = Counter(r["driver_behavior"] for r in open_frames).most_common(1)[0][0]
 
     confidence = round(1.0 - avg_drunk_prob if verified else avg_drunk_prob, 3)
     status = (
@@ -356,6 +474,7 @@ def verify_sobriety_burst(req: SobrietyBurstRequest):
         "verified": verified,
         "face_detected": True,
         "detected_eyes": median_eyes,
+        "eye_openness": round(avg_openness, 3),
         "smile_detected": smile_any,
         "facial_expression": top_expr,
         "driver_behavior": top_behavior,
@@ -555,7 +674,7 @@ def predictive_models(req: AnalyticsRequest):
 
 @app.post("/retrain")
 def retrain_all_models():
-    global fuel_model, risk_model, maint_model, sobriety_model
+    global fuel_model, risk_model, maint_model, sobriety_model, has_real_cv_dataset
     import train_models
     importlib.reload(train_models)
     cv_metrics = train_sobriety_classifier()
@@ -563,6 +682,7 @@ def retrain_all_models():
     risk_model = joblib.load("models/payment_risk.pkl")
     maint_model = joblib.load("models/maintenance_predictor.pkl")
     sobriety_model = joblib.load("models/driver_sobriety_cv.pkl")
+    has_real_cv_dataset = bool(cv_metrics.get("has_real_image_dataset", False))
     return {"status": "retrained", "cv_model": cv_metrics}
 
 

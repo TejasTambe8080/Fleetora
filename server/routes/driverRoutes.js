@@ -14,7 +14,7 @@ function generateTempPassword() {
 router.get('/', protect, authorizeRoles('owner'), async (req, res) => {
   try {
     const [drivers, trips] = await Promise.all([
-      User.find({ role: 'driver', owner: req.user._id }).select('-password -preferences').sort({ createdAt: -1 }),
+      User.find(User.ownerDriversFilter(req.user._id)).select('-password -preferences').sort({ createdAt: -1 }),
       Trip.find({ owner: req.user._id }).select('driver status sobrietyCheck.status financials.driverEarning')
     ]);
 
@@ -99,7 +99,7 @@ router.post('/', protect, authorizeRoles('owner'), async (req, res) => {
 // UPDATE driver owned by logged-in Business Owner
 router.put('/:id', protect, authorizeRoles('owner'), async (req, res) => {
   try {
-    const driver = await User.findOne({ _id: req.params.id, role: 'driver', owner: req.user._id });
+    const driver = await User.findOne(User.ownerDriversFilter(req.user._id, { _id: req.params.id }));
     if (!driver) return res.status(404).json({ error: 'Driver not found under your business' });
 
     if (req.body.name) driver.name = String(req.body.name).trim();
@@ -125,7 +125,7 @@ router.put('/:id', protect, authorizeRoles('owner'), async (req, res) => {
 // RESEND invitation / reset credentials email to driver
 router.post('/:id/resend-invite', protect, authorizeRoles('owner'), async (req, res) => {
   try {
-    const driver = await User.findOne({ _id: req.params.id, role: 'driver', owner: req.user._id });
+    const driver = await User.findOne(User.ownerDriversFilter(req.user._id, { _id: req.params.id }));
     if (!driver) return res.status(404).json({ error: 'Driver not found under your business' });
 
     const newPassword = req.body.password && String(req.body.password).length >= 6
@@ -157,7 +157,7 @@ router.post('/:id/resend-invite', protect, authorizeRoles('owner'), async (req, 
 // DELETE driver owned by logged-in Business Owner
 router.delete('/:id', protect, authorizeRoles('owner'), async (req, res) => {
   try {
-    const driver = await User.findOneAndDelete({ _id: req.params.id, role: 'driver', owner: req.user._id });
+    const driver = await User.findOneAndDelete(User.ownerDriversFilter(req.user._id, { _id: req.params.id }));
     if (!driver) return res.status(404).json({ error: 'Driver not found under your business' });
     res.json({ message: 'Driver removed successfully' });
   } catch (err) {

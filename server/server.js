@@ -69,7 +69,7 @@ app.get('/api/dashboard/summary', protect, authorizeRoles('owner'), async (req, 
     const [ownerDoc, vehicles, drivers, parties, invoices, trips] = await Promise.all([
       User.findById(ownerId).select('+preferences.geminiApiKey'),
       Vehicle.find({ owner: ownerId }).sort({ createdAt: -1 }),
-      User.find({ role: 'driver', owner: ownerId }).select('-password -preferences').sort({ createdAt: -1 }),
+      User.find(User.ownerDriversFilter(ownerId)).select('-password -preferences').sort({ createdAt: -1 }),
       Party.find({ owner: ownerId }).sort({ createdAt: -1 }),
       Invoice.find({ owner: ownerId }),
       Trip.find({ owner: ownerId }).populate('vehicle').populate('supplier').populate('customer').sort({ createdAt: -1 })

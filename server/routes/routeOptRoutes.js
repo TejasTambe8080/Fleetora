@@ -78,7 +78,7 @@ router.post('/optimize', protect, authorizeRoles('owner'), async (req, res) => {
     let assignedDriverName = driverName || 'Assigned Driver';
     let assignedDriverPhone = driverPhone || '+91 9876543210';
     if (driverId) {
-      assignedDriver = await User.findOne({ _id: driverId, role: 'driver', owner: req.user._id });
+      assignedDriver = await User.findOne(User.ownerDriversFilter(req.user._id, { _id: driverId }));
       if (!assignedDriver) {
         return res.status(404).json({ error: 'Selected driver does not belong to your business' });
       }
@@ -394,13 +394,16 @@ router.post('/:id/verify-driver', protect, upload.single('photo'), async (req, r
     }
 
     let aiData;
+    const oneDayAgo = Date.now() - 24 * 60 * 60 * 1000;
     const pastTrips = trip.driver
-      ? await Trip.find({ driver: trip.driver }).select('sobrietyCheck.status sobrietyHistory')
+      ? await Trip.find({ driver: trip.driver }).select('sobrietyCheck.status sobrietyCheck.checkedAt')
       : [];
-    const pastAlerts = pastTrips.reduce((acc, t) => {
-      const histAlerts = (t.sobrietyHistory || []).filter((h) => h.status === 'Drunk').length;
-      return acc + histAlerts + (t.sobrietyCheck?.status === 'Drunk' && !(t.sobrietyHistory || []).length ? 1 : 0);
-    }, 0);
+    const pastAlerts = pastTrips.filter(
+      (t) =>
+        t.sobrietyCheck?.status === 'Drunk' &&
+        t.sobrietyCheck?.checkedAt &&
+        new Date(t.sobrietyCheck.checkedAt).getTime() >= oneDayAgo
+    ).length;
 
     try {
       if (frames && frames.length > 0) {
@@ -826,7 +829,7 @@ router.put('/:id', protect, authorizeRoles('owner'), async (req, res) => {
     } = req.body;
 
     if (driverId) {
-      const drv = await User.findOne({ _id: driverId, role: 'driver', owner: req.user._id });
+      const drv = await User.findOne(User.ownerDriversFilter(req.user._id, { _id: driverId }));
       if (!drv) return res.status(404).json({ error: 'Selected driver does not belong to your business' });
       trip.driver = drv._id;
       trip.driverName = drv.name;

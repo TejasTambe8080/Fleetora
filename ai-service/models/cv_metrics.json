@@ -1,6 +1,7 @@
 {
-  "model_name": "Driver Sobriety, Eye-Openness & Facial Expression Classifier (Random Forest + OpenCV Haar)",
+  "model_name": "Driver Sobriety, Eye-Openness & Facial Expression Classifier (OpenCV Structural Iris + Random Forest)",
   "dataset_source": "Calibrated Facial Alertness & Sobriety Feature Dataset (data/driver_sobriety_dataset.csv \u2014 1,200 samples; drop Kaggle images into dataset/sober & dataset/drunk to retrain)",
+  "has_real_image_dataset": false,
   "features_used": [
     "Facial Flush Differential (R-G)",
     "Skin Hue Variance",

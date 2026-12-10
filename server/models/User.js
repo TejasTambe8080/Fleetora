@@ -42,4 +42,15 @@ userSchema.methods.matchPassword = async function (enteredPassword) {
   return await bcrypt.compare(enteredPassword, this.password);
 };
 
+/**
+ * Scope driver queries to the owning business account via either `owner` or `businessId`.
+ */
+userSchema.statics.ownerDriversFilter = function (ownerId, extra = {}) {
+  return {
+    ...extra,
+    role: 'driver',
+    $or: [{ owner: ownerId }, { businessId: ownerId }]
+  };
+};
+
 module.exports = mongoose.model('User', userSchema);

@@ -645,7 +645,7 @@ export default function App() {
 
               {activeTab === 'drivers' && <DriversManagement />}
               {activeTab === 'safety' && <DriverSafetyCheck />}
-              {activeTab === 'routes' && <RoutePlanner />}
+              {activeTab === 'routes' && <RoutePlanner onNavigate={navigateTo} />}
               {activeTab === 'khatabook' && <KhatabookLedger userRole="owner" />}
               {activeTab === 'invoices' && <InvoicesLedger />}
               {activeTab === 'parties' && <Parties />}
