@@ -21,7 +21,10 @@ const vehicleSchema = new mongoose.Schema({
   currentLocation: {
     lat: { type: Number, default: 18.6298 },
     lng: { type: Number, default: 73.7997 },
-    address: { type: String, default: 'Pimpri Depot, Pune' }
+    speedKmh: { type: Number, default: 0 },
+    accuracyMeters: { type: Number },
+    address: { type: String, default: 'Pimpri Depot, Pune' },
+    updatedAt: { type: Date }
   }
 }, { timestamps: true });
 

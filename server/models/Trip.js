@@ -29,6 +29,7 @@ const tripSchema = new mongoose.Schema({
   driverName: { type: String, required: true },
   driverPhone: { type: String, default: '+91 9876543210' },
   vehicle: { type: mongoose.Schema.Types.ObjectId, ref: 'Vehicle', required: true },
+  supplier: { type: mongoose.Schema.Types.ObjectId, ref: 'Party' },
   customer: { type: mongoose.Schema.Types.ObjectId, ref: 'Party' },
   origin: {
     name: String,
@@ -43,7 +44,18 @@ const tripSchema = new mongoose.Schema({
   liveGps: {
     lat: Number,
     lng: Number,
-    progressPercent: { type: Number, default: 0 }
+    speedKmh: { type: Number, default: 0 },
+    accuracyMeters: { type: Number },
+    heading: { type: Number },
+    progressPercent: { type: Number, default: 0 },
+    gpsPermissionGranted: { type: Boolean, default: false },
+    source: { type: String, default: 'none' },
+    updatedAt: { type: Date }
+  },
+  liveCameraStream: {
+    active: { type: Boolean, default: false },
+    latestFrame: { type: String, default: '' },
+    updatedAt: { type: Date }
   },
   cargoDescription: { type: String, default: 'Construction Raw Material' },
   cargoWeightTons: { type: Number, required: true },
@@ -74,6 +86,7 @@ const tripSchema = new mongoose.Schema({
     facialExpression: { type: String, default: 'Not Scanned' },
     driverBehavior: { type: String, default: 'Awaiting Pre-Trip Scan' },
     rednessScore: { type: Number, default: 0 },
+    capturedPhoto: { type: String, default: '' },
     checkedAt: { type: Date },
     remarks: { type: String, default: 'Awaiting driver pre-trip camera verification' }
   },
@@ -83,10 +96,13 @@ const tripSchema = new mongoose.Schema({
     facialExpression: String,
     driverBehavior: String,
     eyesDetected: Number,
+    capturedPhoto: { type: String, default: '' },
     checkedAt: { type: Date, default: Date.now }
   }],
   expenses: [tripExpenseSchema],
   financials: {
+    materialCostPrice: { type: Number, default: 0 },
+    sellingPrice: { type: Number, default: 0 },
     freightRevenue: { type: Number, default: 0 },
     driverEarning: { type: Number, default: 0 },
     paymentReceived: { type: Number, default: 0 },

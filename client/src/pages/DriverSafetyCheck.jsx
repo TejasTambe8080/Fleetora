@@ -22,7 +22,7 @@ export default function DriverSafetyCheck() {
 
   useEffect(() => {
     loadTrips();
-    const timer = setInterval(loadTrips, 6000);
+    const timer = setInterval(loadTrips, 2000);
     return () => clearInterval(timer);
   }, [loadTrips]);
 
@@ -82,6 +82,12 @@ export default function DriverSafetyCheck() {
             const history = Array.isArray(t.sobrietyHistory) ? t.sobrietyHistory : [];
             const isSober = check.status === 'Sober';
             const isDrunk = check.status === 'Drunk';
+            const streamActive = Boolean(
+              t.liveCameraStream?.active &&
+              t.liveCameraStream?.latestFrame &&
+              t.liveCameraStream?.updatedAt &&
+              Date.now() - new Date(t.liveCameraStream.updatedAt).getTime() < 15000
+            );
 
             return (
               <div key={t._id} className="bg-white rounded-xl border border-slate-200 shadow-xs p-5 space-y-4">
@@ -104,40 +110,78 @@ export default function DriverSafetyCheck() {
                   >
                     {isSober ? (
                       <>
-                        <ShieldCheck size={14} /> Sober ({Math.round((check.confidence || 0) * 100)}%)
+                        <ShieldCheck size={14} /> Safe / Sober ({Math.round((check.confidence || 0) * 100)}%)
                       </>
                     ) : isDrunk ? (
                       <>
-                        <ShieldAlert size={14} /> Drunk / Unsafe ({Math.round((check.confidence || 0) * 100)}%)
+                        <ShieldAlert size={14} /> Not Safe for Driving ({Math.round((check.confidence || 0) * 100)}%)
                       </>
                     ) : (
                       <>
-                        <Clock size={14} /> {t.cameraRequest?.pending ? 'Waiting for Driver Camera' : 'Not Checked Yet'}
+                        <Clock size={14} /> {streamActive ? 'Driver Camera Open LIVE' : t.cameraRequest?.pending ? 'Waiting for Driver Camera' : 'Not Checked Yet'}
                       </>
                     )}
                   </span>
                 </div>
 
+                {streamActive && (
+                  <div className="rounded-xl border-2 border-rose-300 bg-slate-950 p-2 space-y-1.5">
+                    <div className="flex items-center justify-between text-[11px] font-bold text-white px-1">
+                      <span className="flex items-center gap-1.5 text-rose-400">
+                        <span className="w-2 h-2 rounded-full bg-rose-500 animate-pulse" /> LIVE CAMERA VIDEO FROM DRIVER
+                      </span>
+                      <span className="text-slate-300">
+                        Updated {new Date(t.liveCameraStream.updatedAt).toLocaleTimeString()}
+                      </span>
+                    </div>
+                    <img
+                      src={t.liveCameraStream.latestFrame}
+                      alt={`${t.driverName} live webcam`}
+                      className="w-full h-48 object-cover rounded-lg border border-slate-800"
+                    />
+                  </div>
+                )}
+
                 {check.status !== 'Pending' && check.status ? (
-                  <div className="grid grid-cols-2 gap-2.5 text-xs">
-                    <div className="bg-slate-50 p-2.5 rounded-lg border">
-                      <span className="text-slate-500 flex items-center gap-1"><Smile size={12} /> Facial Expression</span>
-                      <p className="font-bold text-slate-800 mt-0.5">{check.facialExpression || 'N/A'}</p>
-                    </div>
-                    <div className="bg-slate-50 p-2.5 rounded-lg border">
-                      <span className="text-slate-500 flex items-center gap-1"><Eye size={12} /> Face & Eyes</span>
-                      <p className="font-bold text-slate-800 mt-0.5">
-                        {check.faceDetected ? `Face Clear (${check.eyesDetected || 0} eyes)` : 'Face Not Clear'}
-                      </p>
-                    </div>
-                    <div className="bg-slate-50 p-2.5 rounded-lg border col-span-2">
-                      <span className="text-slate-500">AI Result: </span>
-                      <b className="text-slate-800">{check.driverBehavior || check.remarks}</b>
+                  <div className="space-y-3">
+                    {check.capturedPhoto && !streamActive && (
+                      <div className="flex items-center gap-3 bg-slate-50 p-2.5 rounded-xl border">
+                        <img
+                          src={check.capturedPhoto}
+                          alt={`AI captured frame for ${t.driverName}`}
+                          className="w-24 h-20 object-cover rounded-lg border border-slate-200 shrink-0"
+                        />
+                        <div className="text-xs space-y-0.5">
+                          <p className="font-bold text-slate-800">AI Captured Driver Photo</p>
+                          <p className="text-slate-500">
+                            {check.checkedAt ? `Captured at ${new Date(check.checkedAt).toLocaleTimeString()}` : 'Latest verification frame'}
+                          </p>
+                          <p className={isSober ? 'text-emerald-700 font-bold' : 'text-rose-700 font-bold'}>
+                            {isSober ? 'Both Eyes Open & Alert' : 'Safety Alert: Eyes Closed / Drowsy / Impaired'}
+                          </p>
+                        </div>
+                      </div>
+                    )}
+                    <div className="grid grid-cols-2 gap-2.5 text-xs">
+                      <div className="bg-slate-50 p-2.5 rounded-lg border">
+                        <span className="text-slate-500 flex items-center gap-1"><Smile size={12} /> Facial Expression</span>
+                        <p className="font-bold text-slate-800 mt-0.5">{check.facialExpression || 'N/A'}</p>
+                      </div>
+                      <div className="bg-slate-50 p-2.5 rounded-lg border">
+                        <span className="text-slate-500 flex items-center gap-1"><Eye size={12} /> Face &amp; Open Eyes</span>
+                        <p className="font-bold text-slate-800 mt-0.5">
+                          {check.faceDetected ? `${check.eyesDetected || 0} / 2 Open Eyes Detected` : 'Face Not Clear'}
+                        </p>
+                      </div>
+                      <div className={`p-2.5 rounded-lg border col-span-2 ${isSober ? 'bg-emerald-50 border-emerald-200 text-emerald-900' : 'bg-rose-50 border-rose-200 text-rose-900'}`}>
+                        <span className="font-semibold">AI Verdict: </span>
+                        <b>{check.driverBehavior || check.remarks}</b>
+                      </div>
                     </div>
                   </div>
                 ) : (
                   <p className="text-xs text-slate-500 bg-slate-50 p-3 rounded-lg border">
-                    Click <b>Send Camera Request</b> below. The driver will get an alert to open their webcam and take a live video check.
+                    Click <b>Send Camera Request</b> below. When the driver opens their camera, live video and AI captured photos will appear right here.
                   </p>
                 )}
 

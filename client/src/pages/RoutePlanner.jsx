@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { MapContainer, TileLayer, Marker, Polyline, Popup, CircleMarker } from 'react-leaflet';
 import { nodeApi } from '../services/api';
 import MapAutoBounds from '../components/MapAutoBounds';
-import { Navigation, AlertTriangle, CheckCircle, UserCheck, Trash2, AlertCircle, Camera, UserPlus } from 'lucide-react';
+import { Navigation, AlertTriangle, CheckCircle, UserCheck, Trash2, AlertCircle, Camera, UserPlus, Edit3 } from 'lucide-react';
 
 const PRESET_CORRIDORS = [
   { label: 'Chaufula → Pimpri (Pune)', originName: 'Chaufula Brick Yard, Pune', originLat: 18.4981, originLng: 74.2815, destName: 'Pimpri Construction Site, Pune', destLat: 18.6298, destLng: 73.7997 },
@@ -10,58 +10,68 @@ const PRESET_CORRIDORS = [
   { label: 'Nashik → Thane Logistics Park', originName: 'Ambad MIDC, Nashik', originLat: 19.9585, originLng: 73.7393, destName: 'Bhiwandi Logistics Park, Thane', destLat: 19.2813, destLng: 73.0483 }
 ];
 
+const INITIAL_FORM = {
+  driverId: '',
+  vehicleId: '',
+  supplierId: '',
+  customerId: '',
+  originName: 'Chaufula Brick Yard, Pune',
+  originLat: 18.4981,
+  originLng: 74.2815,
+  destName: 'Pimpri Construction Site, Pune',
+  destLat: 18.6298,
+  destLng: 73.7997,
+  cargoDescription: 'Red Clay Bricks (4000 Units)',
+  cargoWeightTons: 12,
+  materialCostPrice: 9000,
+  sellingPrice: 18000,
+  driverEarning: 2200,
+  tollAndMiscCost: 1200
+};
+
 export default function RoutePlanner() {
   const [vehicles, setVehicles] = useState([]);
   const [drivers, setDrivers] = useState([]);
+  const [suppliers, setSuppliers] = useState([]);
   const [customers, setCustomers] = useState([]);
   const [trips, setTrips] = useState([]);
   const [activeTrip, setActiveTrip] = useState(null);
+  const [editingTripId, setEditingTripId] = useState(null);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
-  const [showNewCustomer, setShowNewCustomer] = useState(false);
-  const [newCustomer, setNewCustomer] = useState({ name: '', phone: '', email: '', address: '' });
+  const [quickPartyType, setQuickPartyType] = useState(null); // 'Supplier' | 'Customer' | null
+  const [quickParty, setQuickParty] = useState({ name: '', phone: '', email: '', address: '' });
 
-  const [form, setForm] = useState({
-    driverId: '',
-    vehicleId: '',
-    customerId: '',
-    originName: 'Chaufula Brick Yard, Pune',
-    originLat: 18.4981,
-    originLng: 74.2815,
-    destName: 'Pimpri Construction Site, Pune',
-    destLat: 18.6298,
-    destLng: 73.7997,
-    cargoDescription: 'Red Clay Bricks (4000 Units)',
-    cargoWeightTons: 12,
-    freightRevenue: 18000,
-    driverEarning: 2200,
-    tollAndMiscCost: 1200
-  });
+  const [form, setForm] = useState(INITIAL_FORM);
 
   const loadAll = async () => {
     try {
       setError('');
-      const [vRes, dRes, cRes, tRes] = await Promise.all([
+      const [vRes, dRes, pRes, tRes] = await Promise.all([
         nodeApi.get('/vehicles'),
         nodeApi.get('/drivers'),
-        nodeApi.get('/parties?partyType=Customer'),
+        nodeApi.get('/parties'),
         nodeApi.get('/trips')
       ]);
-      setVehicles(vRes.data);
-      setDrivers(dRes.data);
-      setCustomers(cRes.data);
-      setTrips(tRes.data);
-      if (vRes.data.length > 0 && !form.vehicleId) {
-        setForm((f) => ({ ...f, vehicleId: vRes.data[0]._id }));
-      }
-      if (dRes.data.length > 0 && !form.driverId) {
-        setForm((f) => ({ ...f, driverId: dRes.data[0]._id }));
-      }
-      if (!activeTrip && tRes.data.length > 0) {
-        setActiveTrip(tRes.data[0]);
-      }
+      const vList = Array.isArray(vRes.data) ? vRes.data : [];
+      const dList = Array.isArray(dRes.data) ? dRes.data : [];
+      const pList = Array.isArray(pRes.data) ? pRes.data : [];
+      const tList = Array.isArray(tRes.data) ? tRes.data : [];
+
+      setVehicles(vList);
+      setDrivers(dList);
+      setSuppliers(pList.filter((p) => p.partyType === 'Supplier'));
+      setCustomers(pList.filter((p) => p.partyType === 'Customer'));
+      setTrips(tList);
+
+      setForm((f) => ({
+        ...f,
+        vehicleId: f.vehicleId || vList[0]?._id || '',
+        driverId: f.driverId || dList[0]?._id || ''
+      }));
+      setActiveTrip((prev) => (prev ? tList.find((t) => t._id === prev._id) || tList[0] || null : tList[0] || null));
     } catch (err) {
       setError(err.response?.data?.error || 'Failed to load routing data.');
     }
@@ -85,47 +95,92 @@ export default function RoutePlanner() {
     }));
   };
 
-  const handleQuickAddCustomer = async (e) => {
+  const handleQuickAddParty = async (e) => {
     e.preventDefault();
+    if (!quickPartyType) return;
     setError('');
     try {
       const { data } = await nodeApi.post('/parties', {
-        ...newCustomer,
-        partyType: 'Customer'
+        ...quickParty,
+        partyType: quickPartyType
       });
-      setCustomers((prev) => [data, ...prev]);
-      setForm((f) => ({ ...f, customerId: data._id }));
-      setNewCustomer({ name: '', phone: '', email: '', address: '' });
-      setShowNewCustomer(false);
-      setNotice(`Added new customer: ${data.name}`);
+      if (quickPartyType === 'Supplier') {
+        setSuppliers((prev) => [data, ...prev]);
+        setForm((f) => ({ ...f, supplierId: data._id }));
+      } else {
+        setCustomers((prev) => [data, ...prev]);
+        setForm((f) => ({ ...f, customerId: data._id }));
+      }
+      setQuickParty({ name: '', phone: '', email: '', address: '' });
+      setQuickPartyType(null);
+      setNotice(`Added new ${quickPartyType}: ${data.name}`);
     } catch (err) {
-      setError(err.response?.data?.error || 'Failed to add customer.');
+      setError(err.response?.data?.error || 'Failed to save party.');
     }
   };
 
-  const handleOptimize = async (e) => {
+  const startEditTrip = (t) => {
+    setEditingTripId(t._id);
+    setActiveTrip(t);
+    setError('');
+    setNotice('');
+    setForm({
+      driverId: t.driver || '',
+      vehicleId: t.vehicle?._id || '',
+      supplierId: t.supplier?._id || '',
+      customerId: t.customer?._id || '',
+      originName: t.origin?.name || '',
+      originLat: t.origin?.lat ?? 18.4981,
+      originLng: t.origin?.lng ?? 74.2815,
+      destName: t.destination?.name || '',
+      destLat: t.destination?.lat ?? 18.6298,
+      destLng: t.destination?.lng ?? 73.7997,
+      cargoDescription: t.cargoDescription || '',
+      cargoWeightTons: t.cargoWeightTons ?? 12,
+      materialCostPrice: t.financials?.materialCostPrice ?? 0,
+      sellingPrice: t.financials?.sellingPrice ?? t.financials?.freightRevenue ?? 18000,
+      driverEarning: t.financials?.driverEarning ?? 2200,
+      tollAndMiscCost: t.financials?.tollAndMiscCost ?? 1200
+    });
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleOptimizeOrUpdate = async (e) => {
     e.preventDefault();
     setError('');
     setNotice('');
     setSubmitting(true);
     try {
-      const { data } = await nodeApi.post('/trips/optimize', {
+      const payload = {
         driverId: form.driverId,
         vehicleId: form.vehicleId,
+        supplierId: form.supplierId || undefined,
         customerId: form.customerId || undefined,
         origin: { name: form.originName, lat: Number(form.originLat), lng: Number(form.originLng) },
         destination: { name: form.destName, lat: Number(form.destLat), lng: Number(form.destLng) },
         cargoDescription: form.cargoDescription,
         cargoWeightTons: Number(form.cargoWeightTons),
-        freightRevenue: Number(form.freightRevenue),
-        driverEarning: Number(form.driverEarning),
-        tollAndMiscCost: Number(form.tollAndMiscCost)
-      });
-      setActiveTrip(data);
-      setNotice(`Assigned ${data.tripCode} to ${data.driverName} and sent email + portal notification.`);
+        materialCostPrice: Number(form.materialCostPrice) || 0,
+        sellingPrice: Number(form.sellingPrice) || 0,
+        freightRevenue: Number(form.sellingPrice) || 0,
+        driverEarning: Number(form.driverEarning) || 0,
+        tollAndMiscCost: Number(form.tollAndMiscCost) || 0
+      };
+
+      if (editingTripId) {
+        const { data } = await nodeApi.put(`/trips/${editingTripId}`, payload);
+        setActiveTrip(data);
+        setEditingTripId(null);
+        setForm((f) => ({ ...INITIAL_FORM, driverId: f.driverId, vehicleId: f.vehicleId }));
+        setNotice(`Updated trip ${data.tripCode} successfully.`);
+      } else {
+        const { data } = await nodeApi.post('/trips/optimize', payload);
+        setActiveTrip(data);
+        setNotice(`Assigned ${data.tripCode} to ${data.driverName} and sent email + portal alert.`);
+      }
       await loadAll();
     } catch (err) {
-      setError(err.response?.data?.error || 'Failed to assign trip.');
+      setError(err.response?.data?.error || 'Failed to save trip.');
     } finally {
       setSubmitting(false);
     }
@@ -159,6 +214,7 @@ export default function RoutePlanner() {
     try {
       await nodeApi.delete(`/trips/${id}`);
       if (activeTrip?._id === id) setActiveTrip(null);
+      if (editingTripId === id) setEditingTripId(null);
       loadAll();
     } catch (err) {
       setError(err.response?.data?.error || 'Failed to delete trip.');
@@ -185,9 +241,24 @@ export default function RoutePlanner() {
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         <div className="bg-white p-5 sm:p-6 rounded-xl border border-slate-200 shadow-xs space-y-4">
-          <h2 className="text-base font-bold flex items-center gap-2 text-slate-900">
-            <Navigation size={18} className="text-blue-600" /> Give Trip to Driver &amp; Check Route 🗺️
-          </h2>
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-base font-bold flex items-center gap-2 text-slate-900">
+              <Navigation size={18} className="text-blue-600" />
+              {editingTripId ? 'Edit Trip Details' : 'Assign Trip & Check Route 🗺️'}
+            </h2>
+            {editingTripId && (
+              <button
+                type="button"
+                onClick={() => {
+                  setEditingTripId(null);
+                  setForm((f) => ({ ...INITIAL_FORM, driverId: f.driverId, vehicleId: f.vehicleId }));
+                }}
+                className="text-xs font-semibold text-slate-500 hover:text-slate-800"
+              >
+                Cancel Edit
+              </button>
+            )}
+          </div>
 
           <div className="flex flex-wrap gap-1.5">
             {PRESET_CORRIDORS.map((c, idx) => (
@@ -202,9 +273,9 @@ export default function RoutePlanner() {
             ))}
           </div>
 
-          <form onSubmit={handleOptimize} className="space-y-3 text-sm">
+          <form onSubmit={handleOptimizeOrUpdate} className="space-y-3 text-sm">
             <div>
-              <label className="text-xs font-semibold text-slate-500">Your Driver (Invited by You)</label>
+              <label className="text-xs font-semibold text-slate-600">Select Driver *</label>
               <select
                 required
                 className="border p-2.5 rounded-lg w-full mt-1 bg-white"
@@ -218,13 +289,10 @@ export default function RoutePlanner() {
                   </option>
                 ))}
               </select>
-              {drivers.length === 0 && (
-                <p className="text-[11px] text-amber-700 mt-1">No drivers yet—create one in <b>My Drivers</b> first.</p>
-              )}
             </div>
 
             <div>
-              <label className="text-xs font-semibold text-slate-500">Your Truck (Height / Length / Load)</label>
+              <label className="text-xs font-semibold text-slate-600">Select Truck (Height / Length / Load) *</label>
               <select
                 required
                 className="border p-2.5 rounded-lg w-full mt-1 bg-white"
@@ -234,78 +302,118 @@ export default function RoutePlanner() {
                 <option value="">-- Choose Truck --</option>
                 {vehicles.map((v) => (
                   <option key={v._id} value={v._id}>
-                    {v.registrationNumber} — H:{v.dimensions.heightMeters}m | L:{v.dimensions.lengthMeters}m | Max:{v.weightSpecs.maxPayloadTons}T
+                    {v.registrationNumber} — {v.modelName} (H:{v.dimensions.heightMeters}m | L:{v.dimensions.lengthMeters}m | Max:{v.weightSpecs.maxPayloadTons}T)
                   </option>
                 ))}
               </select>
               {selectedVehicle && (
                 <p className="text-[11px] text-slate-500 mt-1">
-                  Checked: Height <b>{selectedVehicle.dimensions.heightMeters}m</b> &bull; Length <b>{selectedVehicle.dimensions.lengthMeters}m</b>
+                  Road limits checked for Height <b>{selectedVehicle.dimensions.heightMeters}m</b> &amp; Length <b>{selectedVehicle.dimensions.lengthMeters}m</b>
                 </p>
               )}
             </div>
 
+            {/* Side 1: Pickup Supplier (Take Material) */}
             <div>
               <div className="flex items-center justify-between">
-                <label className="text-xs font-semibold text-slate-500">Customer (Existing or New)</label>
+                <label className="text-xs font-semibold text-slate-600">1. Pickup From (Supplier — Buy Material)</label>
                 <button
                   type="button"
-                  onClick={() => setShowNewCustomer((s) => !s)}
-                  className="text-[11px] font-bold text-blue-600 hover:underline flex items-center gap-1"
+                  onClick={() => setQuickPartyType(quickPartyType === 'Supplier' ? null : 'Supplier')}
+                  className="text-[11px] font-bold text-amber-700 hover:underline flex items-center gap-1"
                 >
-                  <UserPlus size={12} /> {showNewCustomer ? 'Close' : '+ New Customer'}
+                  <UserPlus size={12} /> + New Supplier
                 </button>
               </div>
-              <select className="border p-2.5 rounded-lg w-full mt-1 bg-white" value={form.customerId} onChange={(e) => setForm({ ...form, customerId: e.target.value })}>
-                <option value="">-- Select Existing Customer --</option>
-                {customers.map((c) => <option key={c._id} value={c._id}>{c.name} ({c.phone})</option>)}
+              <select
+                className="border p-2.5 rounded-lg w-full mt-1 bg-white"
+                value={form.supplierId}
+                onChange={(e) => setForm({ ...form, supplierId: e.target.value })}
+              >
+                <option value="">-- Select Material Supplier --</option>
+                {suppliers.map((s) => (
+                  <option key={s._id} value={s._id}>{s.name} ({s.address})</option>
+                ))}
               </select>
             </div>
 
-            {showNewCustomer && (
+            {/* Side 2: Drop Customer (Deliver Goods) */}
+            <div>
+              <div className="flex items-center justify-between">
+                <label className="text-xs font-semibold text-slate-600">2. Drop To (Customer — Sell Goods)</label>
+                <button
+                  type="button"
+                  onClick={() => setQuickPartyType(quickPartyType === 'Customer' ? null : 'Customer')}
+                  className="text-[11px] font-bold text-blue-600 hover:underline flex items-center gap-1"
+                >
+                  <UserPlus size={12} /> + New Customer
+                </button>
+              </div>
+              <select
+                className="border p-2.5 rounded-lg w-full mt-1 bg-white"
+                value={form.customerId}
+                onChange={(e) => setForm({ ...form, customerId: e.target.value })}
+              >
+                <option value="">-- Select End Customer --</option>
+                {customers.map((c) => (
+                  <option key={c._id} value={c._id}>{c.name} ({c.address})</option>
+                ))}
+              </select>
+            </div>
+
+            {quickPartyType && (
               <div className="p-3 bg-blue-50/70 border border-blue-200 rounded-xl space-y-2 text-xs">
-                <p className="font-bold text-blue-900">Quick Add New Customer</p>
-                <input placeholder="Customer Name" className="border bg-white p-2 rounded-lg w-full" value={newCustomer.name} onChange={(e) => setNewCustomer({ ...newCustomer, name: e.target.value })} />
+                <p className="font-bold text-blue-900">Quick Add New {quickPartyType}</p>
+                <input placeholder={`${quickPartyType} Name`} className="border bg-white p-2 rounded-lg w-full" value={quickParty.name} onChange={(e) => setQuickParty({ ...quickParty, name: e.target.value })} />
                 <div className="grid grid-cols-2 gap-2">
-                  <input placeholder="Phone" className="border bg-white p-2 rounded-lg" value={newCustomer.phone} onChange={(e) => setNewCustomer({ ...newCustomer, phone: e.target.value })} />
-                  <input placeholder="Email (Optional)" className="border bg-white p-2 rounded-lg" value={newCustomer.email} onChange={(e) => setNewCustomer({ ...newCustomer, email: e.target.value })} />
+                  <input placeholder="Phone" className="border bg-white p-2 rounded-lg" value={quickParty.phone} onChange={(e) => setQuickParty({ ...quickParty, phone: e.target.value })} />
+                  <input placeholder="Email (Optional)" className="border bg-white p-2 rounded-lg" value={quickParty.email} onChange={(e) => setQuickParty({ ...quickParty, email: e.target.value })} />
                 </div>
-                <input placeholder="Site / Delivery Address" className="border bg-white p-2 rounded-lg w-full" value={newCustomer.address} onChange={(e) => setNewCustomer({ ...newCustomer, address: e.target.value })} />
-                <button type="button" onClick={handleQuickAddCustomer} className="w-full py-2 bg-blue-600 text-white rounded-lg font-bold">
-                  Save &amp; Select Customer
+                <input placeholder="Site / Office Address" className="border bg-white p-2 rounded-lg w-full" value={quickParty.address} onChange={(e) => setQuickParty({ ...quickParty, address: e.target.value })} />
+                <button type="button" onClick={handleQuickAddParty} className="w-full py-2 bg-blue-600 text-white rounded-lg font-bold">
+                  Save &amp; Select {quickPartyType}
                 </button>
               </div>
             )}
 
             <div className="grid grid-cols-2 gap-2">
-              <input required placeholder="Start Location" className="border p-2 rounded-lg col-span-2" value={form.originName} onChange={(e) => setForm({ ...form, originName: e.target.value })} />
+              <div className="col-span-2">
+                <label className="text-[11px] text-slate-600 font-semibold">Pickup Location Name *</label>
+                <input required placeholder="e.g. Chaufula Brick Yard, Pune" className="border p-2 rounded-lg w-full mt-0.5" value={form.originName} onChange={(e) => setForm({ ...form, originName: e.target.value })} />
+              </div>
               <input type="number" step="any" required placeholder="Origin Lat" className="border p-2 rounded-lg" value={form.originLat} onChange={(e) => setForm({ ...form, originLat: e.target.value })} />
               <input type="number" step="any" required placeholder="Origin Lng" className="border p-2 rounded-lg" value={form.originLng} onChange={(e) => setForm({ ...form, originLng: e.target.value })} />
             </div>
 
             <div className="grid grid-cols-2 gap-2">
-              <input required placeholder="Drop Location" className="border p-2 rounded-lg col-span-2" value={form.destName} onChange={(e) => setForm({ ...form, destName: e.target.value })} />
+              <div className="col-span-2">
+                <label className="text-[11px] text-slate-600 font-semibold">Drop Location Name *</label>
+                <input required placeholder="e.g. Pimpri Site, Pune" className="border p-2 rounded-lg w-full mt-0.5" value={form.destName} onChange={(e) => setForm({ ...form, destName: e.target.value })} />
+              </div>
               <input type="number" step="any" required placeholder="Dest Lat" className="border p-2 rounded-lg" value={form.destLat} onChange={(e) => setForm({ ...form, destLat: e.target.value })} />
               <input type="number" step="any" required placeholder="Dest Lng" className="border p-2 rounded-lg" value={form.destLng} onChange={(e) => setForm({ ...form, destLng: e.target.value })} />
             </div>
 
             <div className="grid grid-cols-2 gap-2">
-              <input placeholder="Cargo / Material" className="border p-2 rounded-lg col-span-2" value={form.cargoDescription} onChange={(e) => setForm({ ...form, cargoDescription: e.target.value })} />
-              <div>
-                <label className="text-[11px] text-slate-500">Cargo (Tons)</label>
-                <input type="number" step="0.5" min="0.5" className="border p-2 rounded-lg w-full" value={form.cargoWeightTons} onChange={(e) => setForm({ ...form, cargoWeightTons: e.target.value })} />
+              <div className="col-span-2">
+                <label className="text-[11px] text-slate-600 font-semibold">Material / Goods Description</label>
+                <input placeholder="e.g. Red Clay Bricks (4000 Units)" className="border p-2 rounded-lg w-full mt-0.5" value={form.cargoDescription} onChange={(e) => setForm({ ...form, cargoDescription: e.target.value })} />
               </div>
               <div>
-                <label className="text-[11px] text-slate-500">Trip Income (₹)</label>
-                <input type="number" min="0" className="border p-2 rounded-lg w-full" value={form.freightRevenue} onChange={(e) => setForm({ ...form, freightRevenue: e.target.value })} />
+                <label className="text-[11px] text-slate-600 font-semibold">Cost Price (₹ Buy)</label>
+                <input type="number" min="0" placeholder="e.g. 9000" className="border p-2 rounded-lg w-full mt-0.5" value={form.materialCostPrice} onChange={(e) => setForm({ ...form, materialCostPrice: e.target.value })} />
               </div>
               <div>
-                <label className="text-[11px] text-slate-500">Driver Pay (₹)</label>
-                <input type="number" min="0" className="border p-2 rounded-lg w-full" value={form.driverEarning} onChange={(e) => setForm({ ...form, driverEarning: e.target.value })} />
+                <label className="text-[11px] text-slate-600 font-semibold">Selling Price (₹ Bill)</label>
+                <input type="number" min="0" placeholder="e.g. 18000" className="border p-2 rounded-lg w-full mt-0.5" value={form.sellingPrice} onChange={(e) => setForm({ ...form, sellingPrice: e.target.value })} />
               </div>
               <div>
-                <label className="text-[11px] text-slate-500">Toll Est (₹)</label>
-                <input type="number" min="0" className="border p-2 rounded-lg w-full" value={form.tollAndMiscCost} onChange={(e) => setForm({ ...form, tollAndMiscCost: e.target.value })} />
+                <label className="text-[11px] text-slate-600 font-semibold">Cargo Weight (Tons)</label>
+                <input type="number" step="0.5" min="0.5" placeholder="e.g. 12" className="border p-2 rounded-lg w-full mt-0.5" value={form.cargoWeightTons} onChange={(e) => setForm({ ...form, cargoWeightTons: e.target.value })} />
+              </div>
+              <div>
+                <label className="text-[11px] text-slate-600 font-semibold">Driver Pay (₹)</label>
+                <input type="number" min="0" placeholder="e.g. 2200" className="border p-2 rounded-lg w-full mt-0.5" value={form.driverEarning} onChange={(e) => setForm({ ...form, driverEarning: e.target.value })} />
               </div>
             </div>
 
@@ -313,7 +421,8 @@ export default function RoutePlanner() {
               disabled={submitting}
               className="w-full bg-blue-600 text-white py-2.5 rounded-lg font-bold hover:bg-blue-700 flex items-center justify-center gap-1.5 transition"
             >
-              <UserCheck size={16} /> {submitting ? 'Checking Map Route...' : 'Assign Trip & Notify Driver'}
+              <UserCheck size={16} />
+              {submitting ? 'Saving...' : editingTripId ? 'Save Trip Changes' : 'Assign Trip & Notify Driver'}
             </button>
           </form>
 
@@ -334,10 +443,10 @@ export default function RoutePlanner() {
                 <p key={idx} className="text-amber-800 bg-amber-50 p-2 rounded-lg border border-amber-200">{w}</p>
               ))}
               <div className="grid grid-cols-2 gap-2 pt-2 border-t">
+                <p>Cost Price: <b>₹{(activeTrip.financials?.materialCostPrice || 0).toLocaleString('en-IN')}</b></p>
+                <p>Selling Price: <b>₹{(activeTrip.financials?.sellingPrice ?? activeTrip.financials?.freightRevenue ?? 0).toLocaleString('en-IN')}</b></p>
                 <p>Distance: <b>{activeTrip.distanceKm} km</b></p>
-                <p>Driver Pay: <b>₹{(activeTrip.financials?.driverEarning || 0).toLocaleString('en-IN')}</b></p>
-                <p>Fuel Est: <b>{activeTrip.financials.predictedFuelLiters} L</b></p>
-                <p>Net Profit: <b className="text-emerald-700">₹{activeTrip.financials.estimatedNetProfit.toLocaleString('en-IN')}</b></p>
+                <p>Net Profit: <b className="text-emerald-700">₹{(activeTrip.financials?.estimatedNetProfit || 0).toLocaleString('en-IN')}</b></p>
               </div>
             </div>
           )}
@@ -365,10 +474,10 @@ export default function RoutePlanner() {
                 <>
                   <MapAutoBounds positions={routeCoords} />
                   <Marker position={[activeTrip.origin.lat, activeTrip.origin.lng]}>
-                    <Popup><b>Origin:</b> {activeTrip.origin.name}</Popup>
+                    <Popup><b>Pickup:</b> {activeTrip.origin.name}</Popup>
                   </Marker>
                   <Marker position={[activeTrip.destination.lat, activeTrip.destination.lng]}>
-                    <Popup><b>Destination:</b> {activeTrip.destination.name}</Popup>
+                    <Popup><b>Drop:</b> {activeTrip.destination.name}</Popup>
                   </Marker>
                   {restrictedZones.map((zone, idx) => (
                     <CircleMarker
@@ -397,14 +506,14 @@ export default function RoutePlanner() {
 
       {/* Desktop Table */}
       <div className="hidden md:block bg-white rounded-xl border border-slate-200 shadow-xs overflow-x-auto">
-        <div className="p-4 border-b font-bold text-slate-900 text-sm">All Assigned Trips (Click a row to see on map)</div>
+        <div className="p-4 border-b font-bold text-slate-900 text-sm">All Trips (Click a row to view route, or Edit / Approve / Delete)</div>
         <table className="w-full text-sm text-left">
           <thead className="bg-slate-50 text-xs uppercase text-slate-600">
             <tr>
-              <th className="p-3.5">Trip Code</th>
-              <th className="p-3.5">Driver &amp; Customer</th>
-              <th className="p-3.5">Vehicle</th>
-              <th className="p-3.5">Camera AI</th>
+              <th className="p-3.5">Trip</th>
+              <th className="p-3.5">Pickup (Supplier) &rarr; Drop (Customer)</th>
+              <th className="p-3.5">Driver &amp; Truck</th>
+              <th className="p-3.5 text-right">Cost / Sell (₹)</th>
               <th className="p-3.5">Status</th>
               <th className="p-3.5 text-right">Actions</th>
             </tr>
@@ -418,15 +527,18 @@ export default function RoutePlanner() {
               >
                 <td className="p-3.5 font-mono font-bold text-blue-700">{t.tripCode}</td>
                 <td className="p-3.5 text-xs">
-                  <p className="font-bold text-slate-900">{t.driverName}</p>
-                  {t.customer?.name && <p className="text-slate-500">Customer: {t.customer.name}</p>}
+                  <p className="font-semibold text-slate-800">
+                    {t.supplier?.name || t.origin?.name} &rarr; {t.customer?.name || t.destination?.name}
+                  </p>
+                  <p className="text-slate-500">{t.cargoDescription} ({t.cargoWeightTons}T)</p>
                 </td>
-                <td className="p-3.5">{t.vehicle?.registrationNumber}</td>
                 <td className="p-3.5 text-xs">
-                  <span className="font-semibold">{t.sobrietyCheck?.status}</span>
-                  {t.sobrietyCheck?.facialExpression && t.sobrietyCheck.facialExpression !== 'Not Scanned' && (
-                    <span className="text-slate-500"> &bull; {t.sobrietyCheck.facialExpression}</span>
-                  )}
+                  <p className="font-bold text-slate-900">{t.driverName}</p>
+                  <p className="text-slate-500">{t.vehicle?.registrationNumber} &bull; Cam: {t.sobrietyCheck?.status}</p>
+                </td>
+                <td className="p-3.5 text-right text-xs">
+                  <p className="text-slate-500">Cost: ₹{(t.financials?.materialCostPrice || 0).toLocaleString('en-IN')}</p>
+                  <p className="font-bold text-emerald-700">Sell: ₹{(t.financials?.sellingPrice ?? t.financials?.freightRevenue ?? 0).toLocaleString('en-IN')}</p>
                 </td>
                 <td className="p-3.5 font-semibold text-xs">
                   <span className={`px-2.5 py-1 rounded-full ${t.status === 'Pending-Approval' ? 'bg-amber-100 text-amber-800' : t.status === 'Delivered' ? 'bg-emerald-100 text-emerald-800' : 'bg-blue-50 text-blue-700'}`}>
@@ -436,22 +548,19 @@ export default function RoutePlanner() {
                 <td className="p-3.5 text-right" onClick={(e) => e.stopPropagation()}>
                   <div className="inline-flex items-center gap-1.5">
                     {t.status === 'Pending-Approval' && (
-                      <button
-                        onClick={() => handleApproveTrip(t._id)}
-                        className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold"
-                      >
-                        ✅ Approve Trip
+                      <button onClick={() => handleApproveTrip(t._id)} className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold">
+                        ✅ Approve
                       </button>
                     )}
                     {t.status !== 'Delivered' && t.status !== 'Pending-Approval' && (
-                      <button
-                        onClick={() => handleRequestCamera(t._id)}
-                        className="px-2.5 py-1 bg-slate-900 hover:bg-slate-800 text-white rounded-lg text-xs font-semibold inline-flex items-center gap-1"
-                      >
+                      <button onClick={() => handleRequestCamera(t._id)} className="px-2.5 py-1 bg-slate-900 hover:bg-slate-800 text-white rounded-lg text-xs font-semibold inline-flex items-center gap-1">
                         <Camera size={12} /> Ask Cam
                       </button>
                     )}
-                    <button onClick={() => handleDeleteTrip(t._id)} className="text-rose-600 hover:bg-rose-50 p-1.5 rounded-lg">
+                    <button onClick={() => startEditTrip(t)} className="p-1.5 text-slate-600 hover:text-blue-600 hover:bg-slate-100 rounded-lg" title="Edit Trip">
+                      <Edit3 size={14} />
+                    </button>
+                    <button onClick={() => handleDeleteTrip(t._id)} className="text-rose-600 hover:bg-rose-50 p-1.5 rounded-lg" title="Delete Trip">
                       <Trash2 size={15} />
                     </button>
                   </div>
@@ -474,7 +583,8 @@ export default function RoutePlanner() {
               <div>
                 <p className="font-mono font-bold text-blue-700">{t.tripCode}</p>
                 <p className="font-bold text-sm text-slate-900">{t.driverName} &bull; {t.vehicle?.registrationNumber}</p>
-                <p className="text-slate-500">{t.origin?.name} &rarr; {t.destination?.name}</p>
+                <p className="text-slate-600">{t.supplier?.name || t.origin?.name} &rarr; {t.customer?.name || t.destination?.name}</p>
+                <p className="text-slate-500">Cost: ₹{(t.financials?.materialCostPrice || 0).toLocaleString('en-IN')} | Sell: ₹{(t.financials?.sellingPrice ?? t.financials?.freightRevenue ?? 0).toLocaleString('en-IN')}</p>
               </div>
               <span className="px-2 py-0.5 rounded bg-blue-50 text-blue-700 font-bold">{t.status}</span>
             </div>
@@ -491,6 +601,9 @@ export default function RoutePlanner() {
                     <Camera size={12} /> Ask Cam
                   </button>
                 )}
+                <button onClick={() => startEditTrip(t)} className="px-2.5 py-1.5 border rounded-lg text-slate-700 font-semibold inline-flex items-center gap-1">
+                  <Edit3 size={12} /> Edit
+                </button>
                 <button onClick={() => handleDeleteTrip(t._id)} className="text-rose-600 bg-rose-50 p-1.5 rounded-lg">
                   <Trash2 size={14} />
                 </button>

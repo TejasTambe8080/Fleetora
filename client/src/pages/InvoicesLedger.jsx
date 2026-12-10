@@ -16,12 +16,13 @@ export default function InvoicesLedger() {
     invoiceType: 'Sales',
     partyId: '',
     vehicleId: '',
-    description: 'Red Clay Bricks',
-    quantity: 10,
+    description: '',
+    quantity: '',
     unit: 'Tons',
-    rate: 2500,
+    rate: '',
     gstPercent: 18,
-    paidAmount: 10000
+    paidAmount: '',
+    deliveryAddress: ''
   });
 
   const loadData = async () => {
@@ -52,9 +53,27 @@ export default function InvoicesLedger() {
         invoiceType: form.invoiceType,
         partyId: form.partyId,
         vehicleId: form.vehicleId || undefined,
-        items: [{ description: form.description, quantity: Number(form.quantity), unit: form.unit, rate: Number(form.rate) }],
-        gstPercent: Number(form.gstPercent),
-        paidAmount: Number(form.paidAmount)
+        items: [{
+          description: form.description,
+          quantity: Number(form.quantity),
+          unit: form.unit || 'Tons',
+          rate: Number(form.rate)
+        }],
+        gstPercent: Number(form.gstPercent) || 0,
+        paidAmount: Number(form.paidAmount) || 0,
+        deliveryAddress: form.deliveryAddress || undefined
+      });
+      setForm({
+        invoiceType: 'Sales',
+        partyId: '',
+        vehicleId: '',
+        description: '',
+        quantity: '',
+        unit: 'Tons',
+        rate: '',
+        gstPercent: 18,
+        paidAmount: '',
+        deliveryAddress: ''
       });
       loadData();
     } catch (err) {
@@ -107,9 +126,12 @@ export default function InvoicesLedger() {
   return (
     <div className="space-y-6">
       <div className="bg-white p-5 sm:p-6 rounded-xl border border-slate-200 shadow-xs">
-        <h2 className="text-base sm:text-lg font-bold mb-4 flex items-center gap-2 text-slate-900">
-          <FileText size={18} className="text-blue-600" /> Create New GST Bill
+        <h2 className="text-base sm:text-lg font-bold mb-1 flex items-center gap-2 text-slate-900">
+          <FileText size={18} className="text-blue-600" /> Tax Invoice Generator 🧾
         </h2>
+        <p className="text-xs text-slate-500 mb-4">
+          Generates a GST bill with your Business Name &amp; Logo, downloadable as PDF and ready to email to the customer.
+        </p>
 
         {error && (
           <div className="mb-4 p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-medium flex items-center gap-2">
@@ -118,23 +140,70 @@ export default function InvoicesLedger() {
         )}
 
         <form onSubmit={handleCreateInvoice} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5 text-sm">
-          <select className="border p-2.5 rounded-lg bg-white" value={form.invoiceType} onChange={(e) => setForm({ ...form, invoiceType: e.target.value })}>
-            <option value="Sales">Sales Bill (To Customer)</option>
-            <option value="Purchase">Purchase Bill (From Supplier)</option>
-          </select>
-          <select required className="border p-2.5 rounded-lg bg-white" value={form.partyId} onChange={(e) => setForm({ ...form, partyId: e.target.value })}>
-            <option value="">-- Select Customer / Supplier --</option>
-            {parties.map((p) => <option key={p._id} value={p._id}>{p.name} ({p.partyType})</option>)}
-          </select>
-          <select className="border p-2.5 rounded-lg bg-white" value={form.vehicleId} onChange={(e) => setForm({ ...form, vehicleId: e.target.value })}>
-            <option value="">-- Select Truck (Optional) --</option>
-            {vehicles.map((v) => <option key={v._id} value={v._id}>{v.registrationNumber}</option>)}
-          </select>
-          <input required placeholder="Item / Material Name" className="border p-2.5 rounded-lg" value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} />
-          <input type="number" min="0.1" step="any" required placeholder="Quantity" className="border p-2.5 rounded-lg" value={form.quantity} onChange={(e) => setForm({ ...form, quantity: e.target.value })} />
-          <input type="number" min="0" step="any" required placeholder="Rate (₹)" className="border p-2.5 rounded-lg" value={form.rate} onChange={(e) => setForm({ ...form, rate: e.target.value })} />
-          <input type="number" min="0" placeholder="Paid Now (₹)" className="border p-2.5 rounded-lg" value={form.paidAmount} onChange={(e) => setForm({ ...form, paidAmount: e.target.value })} />
-          <button className="bg-blue-600 text-white py-2.5 rounded-lg font-bold hover:bg-blue-700 transition">Create Bill</button>
+          <div>
+            <label className="text-xs font-semibold text-slate-600">Invoice Type</label>
+            <select className="border p-2.5 rounded-lg bg-white w-full mt-1" value={form.invoiceType} onChange={(e) => setForm({ ...form, invoiceType: e.target.value })}>
+              <option value="Sales">Sales Invoice (To Customer)</option>
+              <option value="Purchase">Purchase Bill (From Supplier)</option>
+            </select>
+          </div>
+
+          <div>
+            <label className="text-xs font-semibold text-slate-600">Select Customer / Supplier *</label>
+            <select required className="border p-2.5 rounded-lg bg-white w-full mt-1" value={form.partyId} onChange={(e) => setForm({ ...form, partyId: e.target.value })}>
+              <option value="">-- Choose Party --</option>
+              {parties.map((p) => <option key={p._id} value={p._id}>{p.name} ({p.partyType})</option>)}
+            </select>
+          </div>
+
+          <div>
+            <label className="text-xs font-semibold text-slate-600">Truck Used (Optional)</label>
+            <select className="border p-2.5 rounded-lg bg-white w-full mt-1" value={form.vehicleId} onChange={(e) => setForm({ ...form, vehicleId: e.target.value })}>
+              <option value="">-- Select Truck --</option>
+              {vehicles.map((v) => <option key={v._id} value={v._id}>{v.registrationNumber} ({v.modelName})</option>)}
+            </select>
+          </div>
+
+          <div>
+            <label className="text-xs font-semibold text-slate-600">Material / Service Description *</label>
+            <input required placeholder="e.g. Red Clay Bricks / Freight" className="border p-2.5 rounded-lg w-full mt-1" value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} />
+          </div>
+
+          <div>
+            <label className="text-xs font-semibold text-slate-600">Quantity *</label>
+            <input type="number" min="0.1" step="any" required placeholder="e.g. 10" className="border p-2.5 rounded-lg w-full mt-1" value={form.quantity} onChange={(e) => setForm({ ...form, quantity: e.target.value })} />
+          </div>
+
+          <div>
+            <label className="text-xs font-semibold text-slate-600">Unit</label>
+            <input placeholder="e.g. Tons, Trips, Bags" className="border p-2.5 rounded-lg w-full mt-1" value={form.unit} onChange={(e) => setForm({ ...form, unit: e.target.value })} />
+          </div>
+
+          <div>
+            <label className="text-xs font-semibold text-slate-600">Rate per Unit (₹) *</label>
+            <input type="number" min="0" step="any" required placeholder="e.g. 2500" className="border p-2.5 rounded-lg w-full mt-1" value={form.rate} onChange={(e) => setForm({ ...form, rate: e.target.value })} />
+          </div>
+
+          <div>
+            <label className="text-xs font-semibold text-slate-600">GST Rate (%)</label>
+            <input type="number" min="0" max="28" placeholder="e.g. 18" className="border p-2.5 rounded-lg w-full mt-1" value={form.gstPercent} onChange={(e) => setForm({ ...form, gstPercent: e.target.value })} />
+          </div>
+
+          <div>
+            <label className="text-xs font-semibold text-slate-600">Amount Paid Now (₹)</label>
+            <input type="number" min="0" placeholder="e.g. 5000 (or 0 if unpaid)" className="border p-2.5 rounded-lg w-full mt-1" value={form.paidAmount} onChange={(e) => setForm({ ...form, paidAmount: e.target.value })} />
+          </div>
+
+          <div className="sm:col-span-2">
+            <label className="text-xs font-semibold text-slate-600">Delivery / Site Address (Optional)</label>
+            <input placeholder="Leave blank to use Customer's saved address" className="border p-2.5 rounded-lg w-full mt-1" value={form.deliveryAddress} onChange={(e) => setForm({ ...form, deliveryAddress: e.target.value })} />
+          </div>
+
+          <div className="flex items-end">
+            <button className="w-full bg-blue-600 text-white py-2.5 rounded-lg font-bold hover:bg-blue-700 transition">
+              Create Tax Invoice
+            </button>
+          </div>
         </form>
       </div>
 

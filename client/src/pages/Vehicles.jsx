@@ -115,15 +115,15 @@ export default function Vehicles() {
 
         <form onSubmit={handleSubmit} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3.5 text-sm">
           <div>
-            <label className="text-xs text-slate-500 font-medium">Registration No.</label>
+            <label className="text-xs text-slate-600 font-semibold">Truck Number *</label>
             <input required placeholder="e.g. MH14AB1234" className="border p-2.5 rounded-lg w-full mt-1" value={form.registrationNumber} onChange={(e) => setForm({ ...form, registrationNumber: e.target.value })} />
           </div>
           <div>
-            <label className="text-xs text-slate-500 font-medium">Model Name</label>
+            <label className="text-xs text-slate-600 font-semibold">Model Name *</label>
             <input required placeholder="e.g. Tata Prima 4028" className="border p-2.5 rounded-lg w-full mt-1" value={form.modelName} onChange={(e) => setForm({ ...form, modelName: e.target.value })} />
           </div>
           <div>
-            <label className="text-xs text-slate-500 font-medium">Vehicle Type</label>
+            <label className="text-xs text-slate-600 font-semibold">Vehicle Type</label>
             <select className="border p-2.5 rounded-lg w-full mt-1 bg-white" value={form.vehicleType} onChange={(e) => setForm({ ...form, vehicleType: e.target.value })}>
               <option value="Truck">Truck</option>
               <option value="Trailer">Trailer</option>
@@ -132,28 +132,28 @@ export default function Vehicles() {
             </select>
           </div>
           <div>
-            <label className="text-xs text-slate-500 font-medium">Height (m)</label>
-            <input type="number" step="0.1" min="1" required className="border p-2.5 rounded-lg w-full mt-1" value={form.heightMeters} onChange={(e) => setForm({ ...form, heightMeters: e.target.value })} />
+            <label className="text-xs text-slate-600 font-semibold">Height (meters) *</label>
+            <input type="number" step="0.1" min="1" placeholder="e.g. 3.6" required className="border p-2.5 rounded-lg w-full mt-1" value={form.heightMeters} onChange={(e) => setForm({ ...form, heightMeters: e.target.value })} />
           </div>
           <div>
-            <label className="text-xs text-slate-500 font-medium">Length (m)</label>
-            <input type="number" step="0.1" min="2" required className="border p-2.5 rounded-lg w-full mt-1" value={form.lengthMeters} onChange={(e) => setForm({ ...form, lengthMeters: e.target.value })} />
+            <label className="text-xs text-slate-600 font-semibold">Length (meters) *</label>
+            <input type="number" step="0.1" min="2" placeholder="e.g. 8.5" required className="border p-2.5 rounded-lg w-full mt-1" value={form.lengthMeters} onChange={(e) => setForm({ ...form, lengthMeters: e.target.value })} />
           </div>
           <div>
-            <label className="text-xs text-slate-500 font-medium">Width (m)</label>
-            <input type="number" step="0.1" min="1" required className="border p-2.5 rounded-lg w-full mt-1" value={form.widthMeters} onChange={(e) => setForm({ ...form, widthMeters: e.target.value })} />
+            <label className="text-xs text-slate-600 font-semibold">Width (meters) *</label>
+            <input type="number" step="0.1" min="1" placeholder="e.g. 2.4" required className="border p-2.5 rounded-lg w-full mt-1" value={form.widthMeters} onChange={(e) => setForm({ ...form, widthMeters: e.target.value })} />
           </div>
           <div>
-            <label className="text-xs text-slate-500 font-medium">Tare Weight (T)</label>
-            <input type="number" step="0.5" min="0.5" required className="border p-2.5 rounded-lg w-full mt-1" value={form.tareWeightTons} onChange={(e) => setForm({ ...form, tareWeightTons: e.target.value })} />
+            <label className="text-xs text-slate-600 font-semibold">Empty Weight (Tons) *</label>
+            <input type="number" step="0.5" min="0.5" placeholder="e.g. 8" required className="border p-2.5 rounded-lg w-full mt-1" value={form.tareWeightTons} onChange={(e) => setForm({ ...form, tareWeightTons: e.target.value })} />
           </div>
           <div>
-            <label className="text-xs text-slate-500 font-medium">Max Payload (T)</label>
-            <input type="number" step="0.5" min="0.5" required className="border p-2.5 rounded-lg w-full mt-1" value={form.maxPayloadTons} onChange={(e) => setForm({ ...form, maxPayloadTons: e.target.value })} />
+            <label className="text-xs text-slate-600 font-semibold">Max Load Capacity (Tons) *</label>
+            <input type="number" step="0.5" min="0.5" placeholder="e.g. 18" required className="border p-2.5 rounded-lg w-full mt-1" value={form.maxPayloadTons} onChange={(e) => setForm({ ...form, maxPayloadTons: e.target.value })} />
           </div>
           <div>
-            <label className="text-xs text-slate-500 font-medium">Odometer (km)</label>
-            <input type="number" min="0" className="border p-2.5 rounded-lg w-full mt-1" value={form.odometerKm} onChange={(e) => setForm({ ...form, odometerKm: e.target.value })} />
+            <label className="text-xs text-slate-600 font-semibold">Odometer (km)</label>
+            <input type="number" min="0" placeholder="e.g. 24000" className="border p-2.5 rounded-lg w-full mt-1" value={form.odometerKm} onChange={(e) => setForm({ ...form, odometerKm: e.target.value })} />
           </div>
           <div className="flex items-end gap-2">
             <button className="flex-1 bg-indigo-600 text-white py-2.5 rounded-lg font-bold hover:bg-indigo-700 transition">

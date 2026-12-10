@@ -44,6 +44,7 @@ const DEFAULT_SUMMARY = {
   totalVehicles: 0,
   totalDrivers: 0,
   totalCustomers: 0,
+  totalSuppliers: 0,
   activeTrips: 0,
   pendingApprovals: 0,
   completedTrips: 0,
@@ -64,6 +65,7 @@ const DEFAULT_SUMMARY = {
   vehicles: [],
   drivers: [],
   customers: [],
+  suppliers: [],
   recentTrips: []
 };
 
@@ -236,6 +238,7 @@ export default function App() {
   const driversList = summary.drivers || [];
   const vehiclesList = summary.vehicles || [];
   const customersList = summary.customers || [];
+  const suppliersList = summary.suppliers || [];
 
   return (
     <div className="min-h-screen flex bg-slate-50 text-slate-900">
@@ -517,12 +520,12 @@ export default function App() {
                     )}
                   </div>
 
-                  {/* Drivers, Vehicles & Existing Customers Overview */}
-                  <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+                  {/* Drivers, Vehicles, Customers & Suppliers Overview */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
                     <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-xs space-y-4">
                       <div className="flex justify-between items-center">
                         <h3 className="font-bold text-slate-900 flex items-center gap-2 text-sm">
-                          <UserPlus size={16} className="text-blue-600" /> My Drivers ({summary.totalDrivers || driversList.length})
+                          <UserPlus size={16} className="text-blue-600" /> Drivers ({summary.totalDrivers || driversList.length})
                         </h3>
                         <button onClick={() => navigateTo('drivers')} className="text-xs font-semibold text-blue-600 hover:underline">
                           + Add / Edit
@@ -533,13 +536,13 @@ export default function App() {
                       ) : (
                         <div className="divide-y divide-slate-100">
                           {driversList.map((d) => (
-                            <div key={d._id} className="py-2.5 flex justify-between items-center gap-2 text-xs">
+                            <div key={d._id} className="py-2 flex justify-between items-center gap-2 text-xs">
                               <div className="min-w-0">
                                 <p className="font-bold text-slate-800 truncate">{d.name}</p>
                                 <p className="text-slate-500 truncate">{d.email}</p>
                               </div>
                               <span className="text-slate-600 flex items-center gap-1 font-medium shrink-0">
-                                <Phone size={12} className="text-slate-400" /> {d.phone}
+                                <Phone size={11} className="text-slate-400" /> {d.phone}
                               </span>
                             </div>
                           ))}
@@ -550,10 +553,10 @@ export default function App() {
                     <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-xs space-y-4">
                       <div className="flex justify-between items-center">
                         <h3 className="font-bold text-slate-900 flex items-center gap-2 text-sm">
-                          <Truck size={16} className="text-blue-600" /> My Vehicles ({summary.totalVehicles || vehiclesList.length})
+                          <Truck size={16} className="text-blue-600" /> Vehicles ({summary.totalVehicles || vehiclesList.length})
                         </h3>
                         <button onClick={() => navigateTo('vehicles')} className="text-xs font-semibold text-blue-600 hover:underline">
-                          + Add / Manage
+                          + Manage
                         </button>
                       </div>
                       {vehiclesList.length === 0 ? (
@@ -561,13 +564,13 @@ export default function App() {
                       ) : (
                         <div className="divide-y divide-slate-100">
                           {vehiclesList.map((v) => (
-                            <div key={v._id} className="py-2.5 flex justify-between items-center gap-2 text-xs">
+                            <div key={v._id} className="py-2 flex justify-between items-center gap-2 text-xs">
                               <div className="min-w-0">
                                 <p className="font-bold text-slate-800 truncate">
                                   <span className="font-mono text-blue-700">{v.registrationNumber}</span> &bull; {v.modelName}
                                 </p>
                                 <p className="text-slate-500">
-                                  H: {v.dimensions?.heightMeters}m &bull; L: {v.dimensions?.lengthMeters}m &bull; {v.weightSpecs?.maxPayloadTons}T
+                                  H:{v.dimensions?.heightMeters}m &bull; L:{v.dimensions?.lengthMeters}m &bull; {v.weightSpecs?.maxPayloadTons}T
                                 </p>
                               </div>
                               <span className={`px-2 py-0.5 rounded-full font-semibold shrink-0 ${
@@ -584,10 +587,10 @@ export default function App() {
                     <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-xs space-y-4">
                       <div className="flex justify-between items-center">
                         <h3 className="font-bold text-slate-900 flex items-center gap-2 text-sm">
-                          <Users size={16} className="text-blue-600" /> Existing Customers ({summary.totalCustomers || customersList.length})
+                          <Users size={16} className="text-blue-600" /> Customers (Drop) ({summary.totalCustomers || customersList.length})
                         </h3>
                         <button onClick={() => navigateTo('parties')} className="text-xs font-semibold text-blue-600 hover:underline">
-                          + Add Customer
+                          + Add
                         </button>
                       </div>
                       {customersList.length === 0 ? (
@@ -595,13 +598,41 @@ export default function App() {
                       ) : (
                         <div className="divide-y divide-slate-100">
                           {customersList.map((c) => (
-                            <div key={c._id} className="py-2.5 flex justify-between items-center gap-2 text-xs">
+                            <div key={c._id} className="py-2 flex justify-between items-center gap-2 text-xs">
                               <div className="min-w-0">
                                 <p className="font-bold text-slate-800 truncate">{c.name}</p>
-                                <p className="text-slate-500 truncate">{c.phone} &bull; {c.address}</p>
+                                <p className="text-slate-500 truncate">{c.phone}</p>
+                              </div>
+                              <span className="font-bold text-emerald-700 shrink-0">
+                                Get: ₹{(c.pendingBalance || 0).toLocaleString('en-IN')}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-xs space-y-4">
+                      <div className="flex justify-between items-center">
+                        <h3 className="font-bold text-slate-900 flex items-center gap-2 text-sm">
+                          <Users size={16} className="text-amber-600" /> Suppliers (Pickup) ({summary.totalSuppliers || suppliersList.length})
+                        </h3>
+                        <button onClick={() => navigateTo('parties')} className="text-xs font-semibold text-blue-600 hover:underline">
+                          + Add
+                        </button>
+                      </div>
+                      {suppliersList.length === 0 ? (
+                        <p className="text-xs text-slate-500">No suppliers added yet.</p>
+                      ) : (
+                        <div className="divide-y divide-slate-100">
+                          {suppliersList.map((s) => (
+                            <div key={s._id} className="py-2 flex justify-between items-center gap-2 text-xs">
+                              <div className="min-w-0">
+                                <p className="font-bold text-slate-800 truncate">{s.name}</p>
+                                <p className="text-slate-500 truncate">{s.phone}</p>
                               </div>
                               <span className="font-bold text-rose-600 shrink-0">
-                                Due: ₹{(c.pendingBalance || 0).toLocaleString('en-IN')}
+                                Pay: ₹{(s.pendingBalance || 0).toLocaleString('en-IN')}
                               </span>
                             </div>
                           ))}

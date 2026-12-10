@@ -72,7 +72,7 @@ app.get('/api/dashboard/summary', protect, authorizeRoles('owner'), async (req, 
       User.find({ role: 'driver', owner: ownerId }).select('-password -preferences').sort({ createdAt: -1 }),
       Party.find({ owner: ownerId }).sort({ createdAt: -1 }),
       Invoice.find({ owner: ownerId }),
-      Trip.find({ owner: ownerId }).populate('vehicle').populate('customer').sort({ createdAt: -1 })
+      Trip.find({ owner: ownerId }).populate('vehicle').populate('supplier').populate('customer').sort({ createdAt: -1 })
     ]);
 
     const totalRevenue = invoices
@@ -117,11 +117,13 @@ app.get('/api/dashboard/summary', protect, authorizeRoles('owner'), async (req, 
     }
 
     const customers = parties.filter((p) => p.partyType === 'Customer');
+    const suppliers = parties.filter((p) => p.partyType === 'Supplier');
 
     res.json({
       totalVehicles: vehicles.length,
       totalDrivers: drivers.length,
       totalCustomers: customers.length,
+      totalSuppliers: suppliers.length,
       activeTrips: trips.filter((t) => t.status === 'In-Transit' || t.status === 'Assigned').length,
       pendingApprovals: trips.filter((t) => t.status === 'Pending-Approval').length,
       completedTrips: trips.filter((t) => t.status === 'Delivered').length,
@@ -142,6 +144,7 @@ app.get('/api/dashboard/summary', protect, authorizeRoles('owner'), async (req, 
       vehicles: vehicles.slice(0, 8),
       drivers: drivers.slice(0, 8),
       customers: customers.slice(0, 8),
+      suppliers: suppliers.slice(0, 8),
       recentTrips: trips.slice(0, 10)
     });
   } catch (err) {

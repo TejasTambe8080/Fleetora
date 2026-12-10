@@ -54,11 +54,14 @@ router.post('/optimize', protect, authorizeRoles('owner'), async (req, res) => {
       driverName,
       driverPhone,
       vehicleId,
+      supplierId,
       customerId,
       origin,
       destination,
       cargoDescription,
       cargoWeightTons,
+      materialCostPrice = 0,
+      sellingPrice,
       freightRevenue = 15000,
       driverEarning,
       tollAndMiscCost = 1200
@@ -223,7 +226,9 @@ router.post('/optimize', protect, authorizeRoles('owner'), async (req, res) => {
         ? 'CAUTION_BYPASS'
         : 'ROAD_OK';
 
-    const estimatedNetProfit = Math.round(Number(freightRevenue) - (predictedFuelCost + Number(tollAndMiscCost)));
+    const finalSellingPrice = sellingPrice !== undefined ? Number(sellingPrice) : Number(freightRevenue);
+    const finalCostPrice = Number(materialCostPrice) || 0;
+    const estimatedNetProfit = Math.round(finalSellingPrice - (finalCostPrice + predictedFuelCost + Number(tollAndMiscCost)));
     const tripCode = `TRP-${Date.now().toString().slice(-6)}-${Math.floor(100 + Math.random() * 900)}`;
 
     const trip = await Trip.create({
@@ -233,10 +238,19 @@ router.post('/optimize', protect, authorizeRoles('owner'), async (req, res) => {
       driverName: assignedDriverName,
       driverPhone: assignedDriverPhone,
       vehicle: vehicle._id,
+      supplier: supplierId || undefined,
       customer: customerId || undefined,
       origin,
       destination,
-      liveGps: { lat: Number(origin.lat), lng: Number(origin.lng), progressPercent: 0 },
+      liveGps: {
+        lat: Number(origin.lat),
+        lng: Number(origin.lng),
+        speedKmh: 0,
+        progressPercent: 0,
+        gpsPermissionGranted: false,
+        source: 'origin',
+        updatedAt: new Date()
+      },
       cargoDescription: cargoDescription || 'Construction Material',
       cargoWeightTons: Number(cargoWeightTons),
       grossVehicleWeightTons: grossWeightTons,
@@ -255,8 +269,10 @@ router.post('/optimize', protect, authorizeRoles('owner'), async (req, res) => {
         requestedAt: assignedDriver ? new Date() : undefined
       },
       financials: {
-        freightRevenue: Number(freightRevenue),
-        driverEarning: driverEarning !== undefined ? Number(driverEarning) : Math.round(Number(freightRevenue) * 0.12),
+        materialCostPrice: finalCostPrice,
+        sellingPrice: finalSellingPrice,
+        freightRevenue: finalSellingPrice,
+        driverEarning: driverEarning !== undefined ? Number(driverEarning) : Math.round(finalSellingPrice * 0.12),
         paymentReceived: 0,
         predictedFuelLiters,
         predictedFuelCost,
@@ -298,7 +314,7 @@ router.post('/optimize', protect, authorizeRoles('owner'), async (req, res) => {
       }
     }
 
-    const populatedTrip = await Trip.findById(trip._id).populate('vehicle').populate('customer');
+    const populatedTrip = await Trip.findById(trip._id).populate('vehicle').populate('supplier').populate('customer');
     res.status(201).json(populatedTrip);
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -326,6 +342,35 @@ router.post('/:id/request-camera', protect, authorizeRoles('owner'), async (req,
     }
 
     res.json({ message: `Camera check request sent to ${trip.driverName}`, trip });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Driver streams live webcam video frame so Owner watches camera in real time
+router.post('/:id/live-frame', protect, async (req, res) => {
+  try {
+    const trip = await Trip.findById(req.params.id);
+    if (!trip) return res.status(404).json({ error: 'Trip not found' });
+
+    const isOwner = trip.owner && req.user._id.equals(trip.owner);
+    const isAssignedDriver = trip.driver && req.user._id.equals(trip.driver);
+    if (!isOwner && !isAssignedDriver) {
+      return res.status(403).json({ error: 'Not authorized to stream for this trip' });
+    }
+
+    const active = req.body?.active !== false;
+    const frame = typeof req.body?.frame === 'string' && req.body.frame.startsWith('data:image/')
+      ? req.body.frame
+      : '';
+
+    trip.liveCameraStream = {
+      active,
+      latestFrame: active ? (frame || trip.liveCameraStream?.latestFrame || '') : (trip.liveCameraStream?.latestFrame || ''),
+      updatedAt: new Date()
+    };
+    await trip.save();
+    res.json({ ok: true, active: trip.liveCameraStream.active, updatedAt: trip.liveCameraStream.updatedAt });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -379,7 +424,18 @@ router.post('/:id/verify-driver', protect, upload.single('photo'), async (req, r
     const rednessScore = Number(aiData.redness_score || 0);
     const remarks = aiData.status;
 
+    const capturedPhoto = frames && frames.length > 0
+      ? frames[frames.length - 1]
+      : req.file
+        ? `data:${req.file.mimetype || 'image/jpeg'};base64,${req.file.buffer.toString('base64')}`
+        : '';
+
     trip.cameraRequest = { ...trip.cameraRequest, pending: false };
+    trip.liveCameraStream = {
+      active: false,
+      latestFrame: capturedPhoto || trip.liveCameraStream?.latestFrame || '',
+      updatedAt: new Date()
+    };
     trip.sobrietyCheck = {
       status: classification,
       confidence,
@@ -388,6 +444,7 @@ router.post('/:id/verify-driver', protect, upload.single('photo'), async (req, r
       facialExpression,
       driverBehavior,
       rednessScore,
+      capturedPhoto,
       checkedAt: new Date(),
       remarks
     };
@@ -397,6 +454,7 @@ router.post('/:id/verify-driver', protect, upload.single('photo'), async (req, r
       facialExpression,
       driverBehavior,
       eyesDetected,
+      capturedPhoto,
       checkedAt: new Date()
     });
     if (trip.sobrietyHistory.length > 20) {
@@ -542,10 +600,94 @@ router.post('/:id/approve', protect, authorizeRoles('owner'), async (req, res) =
   }
 });
 
+// Real Browser GPS & Speed Telemetry Sync (saved to both Trip and Vehicle in MongoDB)
+router.patch('/:id/gps', protect, async (req, res) => {
+  try {
+    const lat = Number(req.body.lat);
+    const lng = Number(req.body.lng);
+    if (!Number.isFinite(lat) || !Number.isFinite(lng) || lat < -90 || lat > 90 || lng < -180 || lng > 180) {
+      return res.status(400).json({ error: 'Valid real GPS latitude and longitude are required' });
+    }
+
+    const trip = await Trip.findById(req.params.id).populate('vehicle');
+    if (!trip) return res.status(404).json({ error: 'Trip not found' });
+
+    const isOwner = trip.owner && req.user._id.equals(trip.owner);
+    const isAssignedDriver = trip.driver && req.user._id.equals(trip.driver);
+    if (!isOwner && !isAssignedDriver) {
+      return res.status(403).json({ error: 'Not authorized to update GPS for this trip' });
+    }
+
+    const now = new Date();
+    let computedSpeedKmh = Number(req.body.speedKmh);
+    if (!Number.isFinite(computedSpeedKmh) || computedSpeedKmh < 0) {
+      if (
+        trip.liveGps?.gpsPermissionGranted &&
+        Number.isFinite(trip.liveGps?.lat) &&
+        Number.isFinite(trip.liveGps?.lng) &&
+        trip.liveGps?.updatedAt
+      ) {
+        const dtHrs = (now.getTime() - new Date(trip.liveGps.updatedAt).getTime()) / 3600000;
+        const movedKm = haversineKm(trip.liveGps.lat, trip.liveGps.lng, lat, lng);
+        computedSpeedKmh = dtHrs > 0.0002 && movedKm > 0.005 ? Math.min(130, Math.round(movedKm / dtHrs)) : 0;
+      } else {
+        computedSpeedKmh = 0;
+      }
+    } else {
+      computedSpeedKmh = Math.round(computedSpeedKmh * 10) / 10;
+    }
+
+    let progressPercent = trip.liveGps?.progressPercent || 0;
+    if (trip.destination?.lat && trip.destination?.lng && trip.origin?.lat && trip.origin?.lng) {
+      const totalDistKm = Math.max(0.2, haversineKm(trip.origin.lat, trip.origin.lng, trip.destination.lat, trip.destination.lng));
+      const remainingKm = haversineKm(lat, lng, trip.destination.lat, trip.destination.lng);
+      progressPercent = Math.max(0, Math.min(100, Math.round(((totalDistKm - remainingKm) / totalDistKm) * 100)));
+    }
+
+    const accuracyMeters = Number.isFinite(Number(req.body.accuracyMeters))
+      ? Math.round(Number(req.body.accuracyMeters))
+      : undefined;
+    const heading = Number.isFinite(Number(req.body.heading))
+      ? Math.round(Number(req.body.heading))
+      : undefined;
+
+    trip.liveGps = {
+      lat,
+      lng,
+      speedKmh: computedSpeedKmh,
+      accuracyMeters,
+      heading,
+      progressPercent,
+      gpsPermissionGranted: true,
+      source: req.body.source || 'driver-gps',
+      updatedAt: now
+    };
+    await trip.save();
+
+    if (trip.vehicle?._id) {
+      await Vehicle.findByIdAndUpdate(trip.vehicle._id, {
+        currentLocation: {
+          lat,
+          lng,
+          speedKmh: computedSpeedKmh,
+          accuracyMeters,
+          address: `Live GPS (${lat.toFixed(4)}°, ${lng.toFixed(4)}°)`,
+          updatedAt: now
+        }
+      });
+    }
+
+    const updatedTrip = await Trip.findById(trip._id).populate('vehicle').populate('supplier').populate('customer');
+    res.json(updatedTrip);
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
 // UPDATE trip status & live GPS progress (Drivers submit for Owner approval; Owners can directly mark Delivered)
 router.patch('/:id/status', protect, async (req, res) => {
   try {
-    const { status, lat, lng, progressPercent } = req.body;
+    const { status, lat, lng, speedKmh, accuracyMeters, progressPercent } = req.body;
     const trip = await Trip.findById(req.params.id).populate('vehicle');
     if (!trip) return res.status(404).json({ error: 'Trip not found' });
 
@@ -570,11 +712,40 @@ router.patch('/:id/status', protect, async (req, res) => {
 
     if (nextStatus) trip.status = nextStatus;
     if (lat !== undefined && lng !== undefined) {
-      trip.liveGps = { lat, lng, progressPercent: progressPercent ?? trip.liveGps.progressPercent };
+      trip.liveGps = {
+        ...trip.liveGps,
+        lat: Number(lat),
+        lng: Number(lng),
+        speedKmh: Number.isFinite(Number(speedKmh)) ? Number(speedKmh) : (trip.liveGps?.speedKmh || 0),
+        accuracyMeters: Number.isFinite(Number(accuracyMeters)) ? Number(accuracyMeters) : trip.liveGps?.accuracyMeters,
+        progressPercent: progressPercent ?? trip.liveGps?.progressPercent ?? 0,
+        gpsPermissionGranted: true,
+        source: 'driver-gps',
+        updatedAt: new Date()
+      };
+      if (trip.vehicle?._id) {
+        await Vehicle.findByIdAndUpdate(trip.vehicle._id, {
+          currentLocation: {
+            lat: Number(lat),
+            lng: Number(lng),
+            speedKmh: trip.liveGps.speedKmh,
+            accuracyMeters: trip.liveGps.accuracyMeters,
+            address: `Live GPS (${Number(lat).toFixed(4)}°, ${Number(lng).toFixed(4)}°)`,
+            updatedAt: new Date()
+          }
+        });
+      }
     }
 
     if (nextStatus === 'Pending-Approval') {
-      trip.liveGps = { lat: trip.destination.lat, lng: trip.destination.lng, progressPercent: 100 };
+      trip.liveGps = {
+        ...trip.liveGps,
+        lat: trip.liveGps?.gpsPermissionGranted ? trip.liveGps.lat : trip.destination.lat,
+        lng: trip.liveGps?.gpsPermissionGranted ? trip.liveGps.lng : trip.destination.lng,
+        speedKmh: 0,
+        progressPercent: 100,
+        updatedAt: new Date()
+      };
       if (trip.owner && previousStatus !== 'Pending-Approval') {
         await Notification.create({
           recipient: trip.owner,
@@ -588,7 +759,14 @@ router.patch('/:id/status', protect, async (req, res) => {
     } else if (nextStatus === 'Delivered') {
       trip.approvedAt = new Date();
       trip.approvedBy = req.user._id;
-      trip.liveGps = { lat: trip.destination.lat, lng: trip.destination.lng, progressPercent: 100 };
+      trip.liveGps = {
+        ...trip.liveGps,
+        lat: trip.liveGps?.gpsPermissionGranted ? trip.liveGps.lat : trip.destination.lat,
+        lng: trip.liveGps?.gpsPermissionGranted ? trip.liveGps.lng : trip.destination.lng,
+        speedKmh: 0,
+        progressPercent: 100,
+        updatedAt: new Date()
+      };
       if (trip.vehicle) {
         await Vehicle.findByIdAndUpdate(trip.vehicle._id, { status: 'Available' });
       }
@@ -625,11 +803,82 @@ router.patch('/:id/status', protect, async (req, res) => {
   }
 });
 
+// UPDATE / EDIT Trip details (Owner CRUD)
+router.put('/:id', protect, authorizeRoles('owner'), async (req, res) => {
+  try {
+    const trip = await Trip.findOne({ _id: req.params.id, owner: req.user._id });
+    if (!trip) return res.status(404).json({ error: 'Trip not found' });
+
+    const {
+      driverId,
+      vehicleId,
+      supplierId,
+      customerId,
+      origin,
+      destination,
+      cargoDescription,
+      cargoWeightTons,
+      materialCostPrice,
+      sellingPrice,
+      freightRevenue,
+      driverEarning,
+      tollAndMiscCost
+    } = req.body;
+
+    if (driverId) {
+      const drv = await User.findOne({ _id: driverId, role: 'driver', owner: req.user._id });
+      if (!drv) return res.status(404).json({ error: 'Selected driver does not belong to your business' });
+      trip.driver = drv._id;
+      trip.driverName = drv.name;
+      trip.driverPhone = drv.phone;
+    }
+
+    if (vehicleId) {
+      const veh = await Vehicle.findOne({ _id: vehicleId, owner: req.user._id });
+      if (!veh) return res.status(404).json({ error: 'Vehicle not found' });
+      trip.vehicle = veh._id;
+      const weight = cargoWeightTons !== undefined ? Number(cargoWeightTons) : trip.cargoWeightTons;
+      trip.grossVehicleWeightTons = Number(veh.weightSpecs.tareWeightTons) + weight;
+    }
+
+    if (supplierId !== undefined) trip.supplier = supplierId || undefined;
+    if (customerId !== undefined) trip.customer = customerId || undefined;
+    if (origin?.name) trip.origin = origin;
+    if (destination?.name) trip.destination = destination;
+    if (cargoDescription !== undefined) trip.cargoDescription = cargoDescription;
+    if (cargoWeightTons !== undefined) trip.cargoWeightTons = Number(cargoWeightTons);
+
+    if (materialCostPrice !== undefined) trip.financials.materialCostPrice = Number(materialCostPrice);
+    if (sellingPrice !== undefined || freightRevenue !== undefined) {
+      const val = Number(sellingPrice ?? freightRevenue);
+      trip.financials.sellingPrice = val;
+      trip.financials.freightRevenue = val;
+    }
+    if (driverEarning !== undefined) trip.financials.driverEarning = Number(driverEarning);
+    if (tollAndMiscCost !== undefined) trip.financials.tollAndMiscCost = Number(tollAndMiscCost);
+
+    const expenses = Math.max(
+      trip.financials.loggedExpensesTotal || 0,
+      (trip.financials.predictedFuelCost || 0) + (trip.financials.tollAndMiscCost || 0)
+    );
+    trip.financials.estimatedNetProfit = Math.round(
+      (trip.financials.sellingPrice || trip.financials.freightRevenue || 0) -
+      ((trip.financials.materialCostPrice || 0) + expenses)
+    );
+
+    await trip.save();
+    const populated = await Trip.findById(trip._id).populate('vehicle').populate('supplier').populate('customer');
+    res.json(populated);
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
 // READ trips
 router.get('/', protect, async (req, res) => {
   try {
     const query = req.user.role === 'driver' ? { driver: req.user._id } : { owner: req.user._id };
-    const trips = await Trip.find(query).populate('vehicle').populate('customer').sort({ createdAt: -1 });
+    const trips = await Trip.find(query).populate('vehicle').populate('supplier').populate('customer').sort({ createdAt: -1 });
     res.json(trips);
   } catch (err) {
     res.status(500).json({ error: err.message });

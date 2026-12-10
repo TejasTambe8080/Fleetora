@@ -29,12 +29,18 @@ export default function DriverPortal({ user }) {
   const [previewUrl, setPreviewUrl] = useState('');
   const [loading, setLoading] = useState(false);
   const [cameraOpen, setCameraOpen] = useState(false);
-  const [simulatingGps, setSimulatingGps] = useState(false);
+  const [gpsTracking, setGpsTracking] = useState(false);
+  const [gpsSyncing, setGpsSyncing] = useState(false);
+  const [gpsError, setGpsError] = useState('');
+  const [gpsStatusText, setGpsStatusText] = useState('');
   const [error, setError] = useState('');
 
   const videoRef = useRef(null);
   const streamRef = useRef(null);
   const canvasRef = useRef(null);
+  const watchIdRef = useRef(null);
+  const streamIntervalRef = useRef(null);
+  const lastGpsSentAtRef = useRef(0);
 
   const loadTrips = useCallback(async () => {
     try {
@@ -63,6 +69,10 @@ export default function DriverPortal({ user }) {
 
   useEffect(() => {
     return () => {
+      if (streamIntervalRef.current) clearInterval(streamIntervalRef.current);
+      if (watchIdRef.current !== null && navigator.geolocation) {
+        navigator.geolocation.clearWatch(watchIdRef.current);
+      }
       streamRef.current?.getTracks?.().forEach((t) => t.stop());
     };
   }, []);
@@ -71,6 +81,36 @@ export default function DriverPortal({ user }) {
   const completedTrips = trips.filter((t) => t.status === 'Delivered');
   const pendingApprovalTrips = trips.filter((t) => t.status === 'Pending-Approval');
   const totalDriverEarnings = completedTrips.reduce((sum, t) => sum + (t.financials?.driverEarning || 0), 0);
+
+  const sendLiveFrameToOwner = useCallback(async (tripId) => {
+    if (!videoRef.current || !canvasRef.current || !tripId) return;
+    if (videoRef.current.readyState < 2) return;
+    try {
+      const canvas = canvasRef.current;
+      canvas.width = 320;
+      canvas.height = 240;
+      const ctx = canvas.getContext('2d');
+      ctx.drawImage(videoRef.current, 0, 0, 320, 240);
+      const frame = canvas.toDataURL('image/jpeg', 0.65);
+      await nodeApi.post(`/trips/${tripId}/live-frame`, { frame, active: true });
+    } catch {
+      // ignore transient frame drop
+    }
+  }, []);
+
+  const stopWebcam = useCallback(async () => {
+    if (streamIntervalRef.current) {
+      clearInterval(streamIntervalRef.current);
+      streamIntervalRef.current = null;
+    }
+    streamRef.current?.getTracks?.().forEach((t) => t.stop());
+    streamRef.current = null;
+    if (videoRef.current) videoRef.current.srcObject = null;
+    setCameraOpen(false);
+    if (currentTrip?._id) {
+      nodeApi.post(`/trips/${currentTrip._id}/live-frame`, { active: false }).catch(() => {});
+    }
+  }, [currentTrip?._id]);
 
   const startWebcam = async () => {
     setError('');
@@ -85,17 +125,17 @@ export default function DriverPortal({ user }) {
       });
       streamRef.current = stream;
       setCameraOpen(true);
+      if (streamIntervalRef.current) clearInterval(streamIntervalRef.current);
+      streamIntervalRef.current = setInterval(() => {
+        if (currentTrip?._id) sendLiveFrameToOwner(currentTrip._id);
+      }, 1200);
+      setTimeout(() => {
+        if (currentTrip?._id) sendLiveFrameToOwner(currentTrip._id);
+      }, 450);
     } catch {
       setError('Camera permission denied or no webcam found. You can upload a photo file instead.');
       setCameraOpen(false);
     }
-  };
-
-  const stopWebcam = () => {
-    streamRef.current?.getTracks?.().forEach((t) => t.stop());
-    streamRef.current = null;
-    if (videoRef.current) videoRef.current.srcObject = null;
-    setCameraOpen(false);
   };
 
   const runLiveVideoBurstCheck = async () => {
@@ -109,15 +149,16 @@ export default function DriverPortal({ user }) {
       const ctx = canvas.getContext('2d');
       const frames = [];
 
-      for (let i = 0; i < 3; i++) {
+      for (let i = 0; i < 5; i++) {
         ctx.drawImage(videoRef.current, 0, 0, 480, 360);
-        frames.push(canvas.toDataURL('image/jpeg', 0.85));
-        if (i === 2) setPreviewUrl(frames[i]);
-        if (i < 2) await new Promise((r) => setTimeout(r, 320));
+        const snap = canvas.toDataURL('image/jpeg', 0.85);
+        frames.push(snap);
+        if (i === 4) setPreviewUrl(snap);
+        if (i < 4) await new Promise((r) => setTimeout(r, 320));
       }
 
-      stopWebcam();
       await nodeApi.post(`/trips/${currentTrip._id}/verify-driver`, { frames });
+      await stopWebcam();
       await loadTrips();
     } catch (err) {
       setError(err.response?.data?.error || 'Live video verification failed. Ensure AI service is running.');
@@ -152,33 +193,102 @@ export default function DriverPortal({ user }) {
     }
   };
 
+  const pushRealPositionToDb = useCallback(async (tripId, position) => {
+    if (!tripId || !position?.coords) return;
+    const { latitude, longitude, speed, accuracy, heading } = position.coords;
+    const speedKmh = speed !== null && speed !== undefined && Number.isFinite(speed)
+      ? Math.max(0, Math.round(speed * 3.6 * 10) / 10)
+      : undefined;
+
+    setGpsSyncing(true);
+    setGpsError('');
+    try {
+      await nodeApi.patch(`/trips/${tripId}/gps`, {
+        lat: latitude,
+        lng: longitude,
+        speedKmh,
+        accuracyMeters: accuracy,
+        heading,
+        source: 'driver-gps'
+      });
+      setGpsStatusText(`Live GPS synced (${latitude.toFixed(5)}°, ${longitude.toFixed(5)}°)`);
+      await loadTrips();
+    } catch (err) {
+      setGpsError(err.response?.data?.error || 'Failed to save live GPS location.');
+    } finally {
+      setGpsSyncing(false);
+    }
+  }, [loadTrips]);
+
+  const stopLiveGpsSharing = useCallback(() => {
+    if (watchIdRef.current !== null && navigator.geolocation) {
+      navigator.geolocation.clearWatch(watchIdRef.current);
+      watchIdRef.current = null;
+    }
+    setGpsTracking(false);
+    setGpsStatusText('Live GPS sharing paused');
+  }, []);
+
+  const startLiveGpsSharing = useCallback((tripId = currentTrip?._id) => {
+    if (!tripId) return;
+    setGpsError('');
+    if (!navigator.geolocation) {
+      setGpsError('Geolocation is not supported by your browser or device.');
+      return;
+    }
+
+    setGpsSyncing(true);
+    setGpsStatusText('Requesting browser GPS permission...');
+
+    navigator.geolocation.getCurrentPosition(
+      async (pos) => {
+        lastGpsSentAtRef.current = Date.now();
+        await pushRealPositionToDb(tripId, pos);
+        setGpsTracking(true);
+
+        if (watchIdRef.current !== null) {
+          navigator.geolocation.clearWatch(watchIdRef.current);
+        }
+        watchIdRef.current = navigator.geolocation.watchPosition(
+          (watchPos) => {
+            const now = Date.now();
+            if (now - lastGpsSentAtRef.current >= 4000) {
+              lastGpsSentAtRef.current = now;
+              pushRealPositionToDb(tripId, watchPos);
+            }
+          },
+          (watchErr) => {
+            setGpsError(`GPS signal warning: ${watchErr.message}`);
+          },
+          { enableHighAccuracy: true, maximumAge: 3000, timeout: 15000 }
+        );
+      },
+      (err) => {
+        setGpsSyncing(false);
+        setGpsTracking(false);
+        setGpsError(
+          err.code === 1
+            ? 'GPS Permission Denied: Please allow Location access in your browser so the Owner can see real truck location & speed.'
+            : `Unable to read real GPS location (${err.message}).`
+        );
+      },
+      { enableHighAccuracy: true, timeout: 15000 }
+    );
+  }, [currentTrip?._id, pushRealPositionToDb]);
+
   const updateTripStatus = async (status) => {
     if (!currentTrip) return;
     setError('');
     try {
       await nodeApi.patch(`/trips/${currentTrip._id}/status`, { status });
+      if (status === 'In-Transit') {
+        startLiveGpsSharing(currentTrip._id);
+      } else if (status === 'Pending-Approval' || status === 'Delivered') {
+        stopLiveGpsSharing();
+      }
       await loadTrips();
     } catch (err) {
       setError(err.response?.data?.error || 'You must pass the camera sobriety check before starting.');
-    }
-  };
-
-  const simulateLiveGpsStep = async () => {
-    if (!currentTrip || currentTrip.status !== 'In-Transit') return;
-    const coords = currentTrip.routeValidation?.routeCoordinates || [];
-    if (coords.length === 0) return;
-    setSimulatingGps(true);
-    setError('');
-    try {
-      const nextProgress = Math.min(100, (currentTrip.liveGps?.progressPercent || 0) + 34);
-      const idx = Math.min(coords.length - 1, Math.floor((nextProgress / 100) * (coords.length - 1)));
-      const [lat, lng] = coords[idx];
-      await nodeApi.patch(`/trips/${currentTrip._id}/status`, { lat, lng, progressPercent: nextProgress });
-      await loadTrips();
-    } catch (err) {
-      setError(err.response?.data?.error || 'Failed to update live GPS.');
-    } finally {
-      setSimulatingGps(false);
     }
   };
 
@@ -316,6 +426,10 @@ export default function DriverPortal({ user }) {
 
               {cameraOpen && (
                 <div className="space-y-2 text-center">
+                  <div className="flex items-center justify-center gap-1.5 text-[11px] font-bold text-rose-600 bg-rose-50 py-1 px-2 rounded-lg border border-rose-200">
+                    <span className="w-2 h-2 rounded-full bg-rose-600 animate-pulse" />
+                    LIVE STREAMING CAMERA TO OWNER &bull; Keep Both Eyes Open
+                  </div>
                   <video ref={videoRef} autoPlay playsInline muted className="w-full aspect-video rounded-lg border bg-black object-cover" />
                   <button
                     type="button"
@@ -323,7 +437,7 @@ export default function DriverPortal({ user }) {
                     onClick={runLiveVideoBurstCheck}
                     className="w-full bg-blue-600 hover:bg-blue-700 text-white py-2.5 rounded-lg text-xs font-bold"
                   >
-                    {loading ? 'Checking Video...' : 'Check Video & Send Result to Owner'}
+                    {loading ? 'Capturing 5 Frames & Running AI...' : 'Capture Photos & Run AI Safety Check'}
                   </button>
                 </div>
               )}
@@ -421,13 +535,36 @@ export default function DriverPortal({ user }) {
                 )}
 
                 {currentTrip.status === 'In-Transit' && (
-                  <button
-                    onClick={simulateLiveGpsStep}
-                    disabled={simulatingGps}
-                    className="w-full bg-blue-50 text-blue-700 border border-blue-200 py-2 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 hover:bg-blue-100"
-                  >
-                    <Navigation2 size={14} /> Update Live GPS ({currentTrip.liveGps?.progressPercent || 0}%)
-                  </button>
+                  <div className="space-y-2 pt-1">
+                    <div className="grid grid-cols-1 gap-2">
+                      <button
+                        type="button"
+                        onClick={gpsTracking ? stopLiveGpsSharing : () => startLiveGpsSharing(currentTrip._id)}
+                        disabled={gpsSyncing}
+                        className={`w-full py-2.5 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 border ${
+                          gpsTracking
+                            ? 'bg-emerald-50 text-emerald-800 border-emerald-300 hover:bg-emerald-100'
+                            : 'bg-blue-600 text-white border-blue-600 hover:bg-blue-700'
+                        }`}
+                      >
+                        <Navigation2 size={14} />
+                        {gpsTracking
+                          ? `Live GPS Sharing ON (${currentTrip.liveGps?.speedKmh ?? 0} km/h) — Click to Pause`
+                          : 'Allow GPS & Share Real Location'}
+                      </button>
+                    </div>
+                    {gpsStatusText && (
+                      <p className="text-[11px] text-emerald-700 bg-emerald-50 px-2.5 py-1.5 rounded-lg border border-emerald-200 font-medium">
+                        {gpsStatusText} &bull; Speed: <b>{currentTrip.liveGps?.speedKmh ?? 0} km/h</b>
+                        {currentTrip.liveGps?.accuracyMeters ? ` (±${currentTrip.liveGps.accuracyMeters}m)` : ''}
+                      </p>
+                    )}
+                    {gpsError && (
+                      <p className="text-[11px] text-rose-700 bg-rose-50 px-2.5 py-1.5 rounded-lg border border-rose-200 font-medium">
+                        {gpsError}
+                      </p>
+                    )}
+                  </div>
                 )}
               </div>
             </div>
