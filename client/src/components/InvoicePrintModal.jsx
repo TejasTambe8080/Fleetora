@@ -71,6 +71,12 @@ export default function InvoicePrintModal({ invoice, onClose }) {
     }
   };
 
+  const ownerBiz = invoice.owner || {};
+  const bizName = ownerBiz.companyName || 'FLEETORA LOGISTICS & TRADERS';
+  const bizAddress = ownerBiz.businessAddress || 'Pune-Nashik Highway, Pimpri, Pune, Maharashtra - 411018';
+  const bizGstin = ownerBiz.businessGstin || '27AABCF1429B1Z5';
+  const bizPhone = ownerBiz.businessPhone || ownerBiz.phone || '+91 98220 11223';
+
   return (
     <div className="fixed inset-0 bg-slate-950/70 backdrop-blur-sm flex items-center justify-center z-50 p-4 overflow-y-auto">
       <div className="bg-white rounded-2xl max-w-3xl w-full p-6 shadow-2xl my-8">
@@ -177,18 +183,23 @@ export default function InvoicePrintModal({ invoice, onClose }) {
         )}
 
         <div className="mt-4 border p-6 rounded-xl bg-white text-sm">
-          <div className="flex justify-between items-start border-b pb-4">
-            <div>
-              <h1 className="text-xl font-extrabold text-indigo-700">FLEETORA LOGISTICS & TRADERS</h1>
-              <p className="text-xs text-slate-500">Pune-Nashik Highway, Pimpri, Pune, Maharashtra - 411018</p>
-              <p className="text-xs text-slate-500">GSTIN: 27AABCF1429B1Z5 | Phone: +91 98220 11223</p>
+          <div className="flex flex-col sm:flex-row justify-between items-start gap-4 border-b pb-4">
+            <div className="flex items-start gap-3">
+              {ownerBiz.businessLogo && (
+                <img src={ownerBiz.businessLogo} alt={bizName} className="w-14 h-14 object-contain rounded-lg border bg-white p-1 shrink-0" />
+              )}
+              <div>
+                <h1 className="text-xl font-extrabold text-blue-700 uppercase">{bizName}</h1>
+                <p className="text-xs text-slate-500">{bizAddress}</p>
+                <p className="text-xs text-slate-500">GSTIN: {bizGstin} | Phone: {bizPhone}</p>
+              </div>
             </div>
-            <div className="text-right">
+            <div className="sm:text-right">
               <span className="px-2.5 py-1 bg-slate-100 font-mono font-bold rounded text-xs">
                 {invoice.invoiceNumber}
               </span>
               <p className="text-xs text-slate-500 mt-1">Date: {new Date(invoice.createdAt).toLocaleDateString('en-IN')}</p>
-              <p className="text-xs font-semibold text-indigo-600 mt-0.5">{invoice.invoiceType} Tax Invoice</p>
+              <p className="text-xs font-semibold text-blue-600 mt-0.5">{invoice.invoiceType} Tax Invoice</p>
             </div>
           </div>
 
@@ -249,7 +260,7 @@ export default function InvoicePrintModal({ invoice, onClose }) {
 
           <div className="mt-8 pt-4 border-t flex justify-between text-xs text-slate-500">
             <p>Customer / Site Receiver Signature</p>
-            <p>Authorized Signatory — Fleetora ERP</p>
+            <p>Authorized Signatory — {bizName}</p>
           </div>
         </div>
       </div>

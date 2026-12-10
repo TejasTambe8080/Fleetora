@@ -8,6 +8,7 @@ const connectDB = require('./config/db');
 const { protect, authorizeRoles } = require('./middleware/authMiddleware');
 
 const authRoutes = require('./routes/authRoutes');
+const driverRoutes = require('./routes/driverRoutes');
 const vehicleRoutes = require('./routes/vehicleRoutes');
 const partyRoutes = require('./routes/partyRoutes');
 const invoiceRoutes = require('./routes/invoiceRoutes');
@@ -54,6 +55,7 @@ app.get('/api/health', (req, res) => {
 });
 
 app.use('/api/auth', authRoutes);
+app.use('/api/drivers', driverRoutes);
 app.use('/api/vehicles', vehicleRoutes);
 app.use('/api/parties', partyRoutes);
 app.use('/api/invoices', invoiceRoutes);
@@ -67,8 +69,8 @@ app.get('/api/dashboard/summary', protect, authorizeRoles('owner'), async (req, 
     const [ownerDoc, vehicles, drivers, parties, invoices, trips] = await Promise.all([
       User.findById(ownerId).select('+preferences.geminiApiKey'),
       Vehicle.find({ owner: ownerId }).sort({ createdAt: -1 }),
-      User.find({ role: 'driver' }).select('-password -preferences').sort({ createdAt: -1 }),
-      Party.find({ owner: ownerId }),
+      User.find({ role: 'driver', owner: ownerId }).select('-password -preferences').sort({ createdAt: -1 }),
+      Party.find({ owner: ownerId }).sort({ createdAt: -1 }),
       Invoice.find({ owner: ownerId }),
       Trip.find({ owner: ownerId }).populate('vehicle').populate('customer').sort({ createdAt: -1 })
     ]);
@@ -114,10 +116,14 @@ app.get('/api/dashboard/summary', protect, authorizeRoles('owner'), async (req, 
       }
     }
 
+    const customers = parties.filter((p) => p.partyType === 'Customer');
+
     res.json({
       totalVehicles: vehicles.length,
       totalDrivers: drivers.length,
+      totalCustomers: customers.length,
       activeTrips: trips.filter((t) => t.status === 'In-Transit' || t.status === 'Assigned').length,
+      pendingApprovals: trips.filter((t) => t.status === 'Pending-Approval').length,
       completedTrips: trips.filter((t) => t.status === 'Delivered').length,
       safetyAlerts,
       totalRevenue,
@@ -135,7 +141,8 @@ app.get('/api/dashboard/summary', protect, authorizeRoles('owner'), async (req, 
       geminiEnabled: Boolean(geminiKey),
       vehicles: vehicles.slice(0, 8),
       drivers: drivers.slice(0, 8),
-      recentTrips: trips.slice(0, 8)
+      customers: customers.slice(0, 8),
+      recentTrips: trips.slice(0, 10)
     });
   } catch (err) {
     res.status(500).json({ error: err.message });

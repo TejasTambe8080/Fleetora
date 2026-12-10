@@ -180,11 +180,31 @@ async function sendPaymentConfirmationEmail({ to, partyName, referenceNumber, am
   return sendMail({ to, subject, text, html });
 }
 
+async function sendDriverInvitationEmail({ to, driverName, ownerName, companyName, password, loginUrl }) {
+  const portalUrl = loginUrl || process.env.CLIENT_URL || 'http://localhost:5173';
+  const subject = `Welcome to ${companyName || 'Fleetora'} — Your Driver Login Credentials`;
+  const text = `Hi ${driverName}, ${ownerName} (${companyName || 'Fleetora'}) created your Driver account. Sign in at ${portalUrl} with Email: ${to} and Password: ${password}.`;
+  const html = wrapHtml(
+    `Driver Portal Invitation • ${companyName || 'Fleetora'}`,
+    `<p>Hi <b>${driverName}</b>,</p>
+     <p><b>${ownerName}</b> from <b>${companyName || 'Fleetora Logistics'}</b> has added you as a Fleet Driver.</p>
+     <p>You can log in directly using the credentials below:</p>
+     <div style="margin:14px 0;padding:14px;background:#eff6ff;border:1px solid #bfdbfe;border-radius:8px;font-size:13px;">
+       <p style="margin:0 0 6px;"><b>Portal URL:</b> <a href="${portalUrl}">${portalUrl}</a></p>
+       <p style="margin:0 0 6px;"><b>Email:</b> ${to}</p>
+       <p style="margin:0;"><b>Temporary Password:</b> ${password}</p>
+     </div>
+     <p style="font-size:12px;color:#64748b;">Please change your password from Settings after your first login.</p>`
+  );
+  return sendMail({ to, subject, text, html });
+}
+
 module.exports = {
   isEmailConfigured,
   sendMail,
   sendRegistrationVerificationEmail,
   sendPasswordResetOtpEmail,
+  sendDriverInvitationEmail,
   sendTripAssignmentEmail,
   sendInvoicePdfEmail,
   sendPaymentConfirmationEmail

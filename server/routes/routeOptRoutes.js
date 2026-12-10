@@ -60,6 +60,7 @@ router.post('/optimize', protect, authorizeRoles('owner'), async (req, res) => {
       cargoDescription,
       cargoWeightTons,
       freightRevenue = 15000,
+      driverEarning,
       tollAndMiscCost = 1200
     } = req.body;
 
@@ -74,11 +75,12 @@ router.post('/optimize', protect, authorizeRoles('owner'), async (req, res) => {
     let assignedDriverName = driverName || 'Assigned Driver';
     let assignedDriverPhone = driverPhone || '+91 9876543210';
     if (driverId) {
-      assignedDriver = await User.findById(driverId);
-      if (assignedDriver) {
-        assignedDriverName = assignedDriver.name;
-        assignedDriverPhone = assignedDriver.phone;
+      assignedDriver = await User.findOne({ _id: driverId, role: 'driver', owner: req.user._id });
+      if (!assignedDriver) {
+        return res.status(404).json({ error: 'Selected driver does not belong to your business' });
       }
+      assignedDriverName = assignedDriver.name;
+      assignedDriverPhone = assignedDriver.phone;
     }
 
     const grossWeightTons = Number(vehicle.weightSpecs.tareWeightTons) + Number(cargoWeightTons);
@@ -254,6 +256,7 @@ router.post('/optimize', protect, authorizeRoles('owner'), async (req, res) => {
       },
       financials: {
         freightRevenue: Number(freightRevenue),
+        driverEarning: driverEarning !== undefined ? Number(driverEarning) : Math.round(Number(freightRevenue) * 0.12),
         paymentReceived: 0,
         predictedFuelLiters,
         predictedFuelCost,
@@ -506,7 +509,40 @@ router.post('/:id/payments', protect, authorizeRoles('owner'), async (req, res) 
   }
 });
 
-// UPDATE trip status & live GPS progress
+// Owner approves a Pending-Approval trip -> marks Delivered & releases vehicle
+router.post('/:id/approve', protect, authorizeRoles('owner'), async (req, res) => {
+  try {
+    const trip = await Trip.findOne({ _id: req.params.id, owner: req.user._id }).populate('vehicle');
+    if (!trip) return res.status(404).json({ error: 'Trip not found' });
+
+    trip.status = 'Delivered';
+    trip.approvedAt = new Date();
+    trip.approvedBy = req.user._id;
+    trip.liveGps = { lat: trip.destination.lat, lng: trip.destination.lng, progressPercent: 100 };
+    await trip.save();
+
+    if (trip.vehicle) {
+      await Vehicle.findByIdAndUpdate(trip.vehicle._id, { status: 'Available' });
+    }
+
+    if (trip.driver) {
+      await Notification.create({
+        recipient: trip.driver,
+        sender: req.user._id,
+        type: 'trip_approved',
+        title: `Trip Approved: ${trip.tripCode}`,
+        message: `Owner approved trip ${trip.tripCode}. Earning ₹${(trip.financials?.driverEarning || 0).toLocaleString('en-IN')} credited to your completed trips.`,
+        relatedTrip: trip._id
+      });
+    }
+
+    res.json(trip);
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+// UPDATE trip status & live GPS progress (Drivers submit for Owner approval; Owners can directly mark Delivered)
 router.patch('/:id/status', protect, async (req, res) => {
   try {
     const { status, lat, lng, progressPercent } = req.body;
@@ -526,27 +562,47 @@ router.patch('/:id/status', protect, async (req, res) => {
     }
 
     const previousStatus = trip.status;
-    if (status) trip.status = status;
+    let nextStatus = status;
+    // Drivers request approval on completion; Owners mark Delivered directly
+    if ((status === 'Delivered' || status === 'Pending-Approval') && !isOwner) {
+      nextStatus = 'Pending-Approval';
+    }
+
+    if (nextStatus) trip.status = nextStatus;
     if (lat !== undefined && lng !== undefined) {
       trip.liveGps = { lat, lng, progressPercent: progressPercent ?? trip.liveGps.progressPercent };
     }
 
-    if (status === 'Delivered') {
+    if (nextStatus === 'Pending-Approval') {
+      trip.liveGps = { lat: trip.destination.lat, lng: trip.destination.lng, progressPercent: 100 };
+      if (trip.owner && previousStatus !== 'Pending-Approval') {
+        await Notification.create({
+          recipient: trip.owner,
+          sender: req.user._id,
+          type: 'trip_approval_requested',
+          title: `Trip Approval Needed: ${trip.tripCode}`,
+          message: `${trip.driverName} finished delivery to ${trip.destination?.name || 'destination'}. Approve trip in Dashboard to mark complete.`,
+          relatedTrip: trip._id
+        });
+      }
+    } else if (nextStatus === 'Delivered') {
+      trip.approvedAt = new Date();
+      trip.approvedBy = req.user._id;
       trip.liveGps = { lat: trip.destination.lat, lng: trip.destination.lng, progressPercent: 100 };
       if (trip.vehicle) {
         await Vehicle.findByIdAndUpdate(trip.vehicle._id, { status: 'Available' });
       }
-      if (trip.owner && previousStatus !== 'Delivered') {
+      if (trip.driver && previousStatus !== 'Delivered') {
         await Notification.create({
-          recipient: trip.owner,
+          recipient: trip.driver,
           sender: req.user._id,
-          type: 'trip_completed',
-          title: `Task Completed: ${trip.tripCode}`,
-          message: `${trip.driverName} delivered ${trip.cargoDescription} to ${trip.destination?.name || 'destination'}.`,
+          type: 'trip_approved',
+          title: `Trip Approved: ${trip.tripCode}`,
+          message: `Owner approved trip ${trip.tripCode}. Earning ₹${(trip.financials?.driverEarning || 0).toLocaleString('en-IN')} added to your record.`,
           relatedTrip: trip._id
         });
       }
-    } else if (status === 'In-Transit') {
+    } else if (nextStatus === 'In-Transit') {
       if (trip.vehicle) {
         await Vehicle.findByIdAndUpdate(trip.vehicle._id, { status: 'In-Transit' });
       }
@@ -555,8 +611,8 @@ router.patch('/:id/status', protect, async (req, res) => {
           recipient: trip.owner,
           sender: req.user._id,
           type: 'trip_started',
-          title: `Trip In-Transit: ${trip.tripCode}`,
-          message: `${trip.driverName} passed sobriety check and started the trip to ${trip.destination?.name || 'destination'}.`,
+          title: `Trip Started: ${trip.tripCode}`,
+          message: `${trip.driverName} passed camera check and started the trip to ${trip.destination?.name || 'destination'}.`,
           relatedTrip: trip._id
         });
       }

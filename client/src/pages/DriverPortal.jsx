@@ -18,7 +18,8 @@ import {
   Ruler,
   Weight,
   AlertTriangle,
-  History
+  History,
+  IndianRupee
 } from 'lucide-react';
 
 export default function DriverPortal({ user }) {
@@ -43,7 +44,7 @@ export default function DriverPortal({ user }) {
       setSelectedTripId((prev) => prev || (list[0]?._id || ''));
       setError('');
     } catch (err) {
-      setError(err.response?.data?.error || 'Failed to load assigned tasks.');
+      setError(err.response?.data?.error || 'Failed to load assigned trips.');
     }
   }, []);
 
@@ -53,7 +54,6 @@ export default function DriverPortal({ user }) {
     return () => clearInterval(timer);
   }, [loadTrips]);
 
-  // Properly attach live MediaStream once <video> mounts
   useEffect(() => {
     if (cameraOpen && videoRef.current && streamRef.current) {
       videoRef.current.srcObject = streamRef.current;
@@ -68,6 +68,9 @@ export default function DriverPortal({ user }) {
   }, []);
 
   const currentTrip = trips.find((t) => t._id === selectedTripId) || trips[0];
+  const completedTrips = trips.filter((t) => t.status === 'Delivered');
+  const pendingApprovalTrips = trips.filter((t) => t.status === 'Pending-Approval');
+  const totalDriverEarnings = completedTrips.reduce((sum, t) => sum + (t.financials?.driverEarning || 0), 0);
 
   const startWebcam = async () => {
     setError('');
@@ -185,7 +188,7 @@ export default function DriverPortal({ user }) {
         <Truck size={40} className="mx-auto text-blue-600" />
         <h2 className="text-lg font-bold">Welcome {user?.name} — No Trips Assigned Yet</h2>
         <p className="text-sm text-slate-500 max-w-md mx-auto">
-          When the Owner assigns a trip to you, it will show up here automatically with your truck details, map route, road height warnings, and camera check.
+          When your Business Owner assigns a trip to you, it will appear here automatically with your truck details, map route, road height warnings, and camera check.
         </p>
       </div>
     );
@@ -200,10 +203,30 @@ export default function DriverPortal({ user }) {
   const pastHistory = Array.isArray(currentTrip?.sobrietyHistory) ? currentTrip.sobrietyHistory : [];
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-5">
+      {/* Driver Earnings & Completed Summary Cards */}
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+        <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-xs">
+          <p className="text-xs font-bold uppercase text-slate-500">Total Trips Assigned</p>
+          <p className="text-2xl font-extrabold text-slate-900 mt-1">{trips.length}</p>
+        </div>
+        <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-xs">
+          <p className="text-xs font-bold uppercase text-slate-500">Approved Completed Trips ✅</p>
+          <p className="text-2xl font-extrabold text-emerald-600 mt-1">
+            {completedTrips.length} <span className="text-xs text-amber-600 font-semibold">({pendingApprovalTrips.length} waiting approval)</span>
+          </p>
+        </div>
+        <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-xs">
+          <p className="text-xs font-bold uppercase text-slate-500 flex items-center gap-1">
+            <IndianRupee size={13} className="text-emerald-600" /> My Approved Earnings 💵
+          </p>
+          <p className="text-2xl font-extrabold text-emerald-600 mt-1">₹{totalDriverEarnings.toLocaleString('en-IN')}</p>
+        </div>
+      </div>
+
       {currentTrip?.cameraRequest?.pending && (
         <div className="p-4 rounded-xl bg-amber-50 border border-amber-300 text-amber-950 text-xs sm:text-sm font-semibold flex flex-wrap items-center justify-between gap-3">
-          <span>Owner requested a live camera check for trip {currentTrip.tripCode}. Open your camera to confirm you are sober and alert.</span>
+          <span>📸 Owner requested a live camera check for trip {currentTrip.tripCode}. Open your camera to confirm you are sober and alert.</span>
           {!cameraOpen && (
             <button onClick={startWebcam} className="px-4 py-2 rounded-lg bg-slate-900 text-white text-xs font-bold">
               Open Camera Now
@@ -222,7 +245,7 @@ export default function DriverPortal({ user }) {
         <div className="space-y-4">
           {/* Assigned Task & Vehicle Specs */}
           <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-xs space-y-3">
-            <label className="text-xs font-bold uppercase text-slate-500">Your Assigned Trips</label>
+            <label className="text-xs font-bold uppercase text-slate-500">Select Assigned Trip</label>
             <select
               className="w-full border p-2.5 rounded-lg text-sm font-semibold bg-white"
               value={currentTrip?._id || ''}
@@ -245,22 +268,24 @@ export default function DriverPortal({ user }) {
                   <span className="font-bold text-sm text-slate-900 flex items-center gap-1.5">
                     <Truck size={15} className="text-blue-600" /> {currentTrip.vehicle?.registrationNumber}
                   </span>
-                  <span className="px-2 py-0.5 rounded bg-blue-100 text-blue-800 font-bold">{currentTrip.status}</span>
+                  <span className={`px-2 py-0.5 rounded font-bold ${currentTrip.status === 'Delivered' ? 'bg-emerald-100 text-emerald-800' : currentTrip.status === 'Pending-Approval' ? 'bg-amber-100 text-amber-800' : 'bg-blue-100 text-blue-800'}`}>
+                    {currentTrip.status}
+                  </span>
                 </div>
                 <p className="text-slate-600 font-medium">{currentTrip.vehicle?.modelName} ({currentTrip.vehicle?.vehicleType})</p>
                 <div className="grid grid-cols-2 gap-1.5 bg-white p-2 rounded-lg border text-[11px]">
                   <span className="flex items-center gap-1">
                     <Ruler size={12} className="text-slate-400" />
-                    Height: <b>{currentTrip.vehicle?.dimensions?.heightMeters}m</b> | Len: <b>{currentTrip.vehicle?.dimensions?.lengthMeters}m</b>
+                    H: <b>{currentTrip.vehicle?.dimensions?.heightMeters}m</b> | Len: <b>{currentTrip.vehicle?.dimensions?.lengthMeters}m</b>
                   </span>
                   <span className="flex items-center gap-1">
                     <Weight size={12} className="text-slate-400" />
-                    Cargo: <b>{currentTrip.cargoWeightTons}T</b> / {currentTrip.vehicle?.weightSpecs?.maxPayloadTons}T
+                    Load: <b>{currentTrip.cargoWeightTons}T</b> / {currentTrip.vehicle?.weightSpecs?.maxPayloadTons}T
                   </span>
                 </div>
                 <p>Pickup: <b>{currentTrip.origin?.name}</b></p>
                 <p>Drop: <b>{currentTrip.destination?.name}</b></p>
-                <p>Material: <b>{currentTrip.cargoDescription}</b></p>
+                <p>Trip Pay: <b className="text-emerald-700">₹{(currentTrip.financials?.driverEarning || 0).toLocaleString('en-IN')}</b></p>
               </div>
             )}
           </div>
@@ -269,10 +294,10 @@ export default function DriverPortal({ user }) {
           {currentTrip && (
             <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-xs space-y-3.5">
               <h3 className="font-bold text-slate-900 flex items-center gap-2 text-sm">
-                <Camera size={17} className="text-blue-600" /> Step 1: Camera Check (Sober & Alertness)
+                <Camera size={17} className="text-blue-600" /> Step 1: Camera Check (Sober &amp; Alert)
               </h3>
               <p className="text-xs text-slate-500">
-                Open your camera and record a quick 3-frame video check (or upload a photo). Our AI checks your face, eyes, and past history and sends the result to the Owner.
+                Open your live camera (or upload a photo). AI checks your face, eyes, and past history and sends the result to your Owner.
               </p>
 
               <div className="grid grid-cols-2 gap-2">
@@ -347,10 +372,6 @@ export default function DriverPortal({ user }) {
                       <span className="text-slate-500 flex items-center gap-1"><Eye size={12} /> Face / Eyes</span>
                       <p className="font-bold">{currentTrip.sobrietyCheck.faceDetected ? `OK (${currentTrip.sobrietyCheck.eyesDetected} eyes)` : 'Not Found'}</p>
                     </div>
-                    <div className="bg-white/90 p-2 rounded border col-span-2">
-                      <span className="text-slate-500">Status: </span>
-                      <b>{currentTrip.sobrietyCheck.driverBehavior || 'N/A'}</b>
-                    </div>
                   </div>
                 </div>
               )}
@@ -373,25 +394,31 @@ export default function DriverPortal({ user }) {
                 </div>
               )}
 
-              {/* Step 2: Trip & Live GPS Controls */}
+              {/* Step 2: Start & Submit for Approval */}
               <div className="pt-2 border-t space-y-2">
-                <p className="text-xs font-bold uppercase text-slate-500">Step 2: Start & Complete Trip</p>
+                <p className="text-xs font-bold uppercase text-slate-500">Step 2: Start &amp; Finish Trip</p>
                 <div className="grid grid-cols-2 gap-2">
                   <button
                     onClick={() => updateTripStatus('In-Transit')}
-                    disabled={currentTrip.sobrietyCheck?.status !== 'Sober' || currentTrip.status === 'In-Transit' || currentTrip.status === 'Delivered'}
+                    disabled={currentTrip.sobrietyCheck?.status !== 'Sober' || currentTrip.status !== 'Assigned'}
                     className="flex items-center justify-center gap-1.5 bg-emerald-600 disabled:bg-slate-200 disabled:text-slate-400 text-white py-2.5 rounded-lg text-xs font-bold"
                   >
                     <Play size={14} /> Start Trip
                   </button>
                   <button
-                    onClick={() => updateTripStatus('Delivered')}
+                    onClick={() => updateTripStatus('Pending-Approval')}
                     disabled={currentTrip.status !== 'In-Transit'}
                     className="flex items-center justify-center gap-1.5 bg-slate-900 disabled:bg-slate-200 disabled:text-slate-400 text-white py-2.5 rounded-lg text-xs font-bold"
                   >
-                    <CheckCircle2 size={14} /> Complete Trip
+                    <CheckCircle2 size={14} /> Finish &amp; Request Approval
                   </button>
                 </div>
+
+                {currentTrip.status === 'Pending-Approval' && (
+                  <p className="text-xs text-amber-800 bg-amber-50 p-2.5 rounded-lg border border-amber-200 font-medium">
+                    ⏳ Delivery submitted! Waiting for Business Owner to approve and mark complete.
+                  </p>
+                )}
 
                 {currentTrip.status === 'In-Transit' && (
                   <button
@@ -399,7 +426,7 @@ export default function DriverPortal({ user }) {
                     disabled={simulatingGps}
                     className="w-full bg-blue-50 text-blue-700 border border-blue-200 py-2 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 hover:bg-blue-100"
                   >
-                    <Navigation2 size={14} /> Update Live GPS Location ({currentTrip.liveGps?.progressPercent || 0}%)
+                    <Navigation2 size={14} /> Update Live GPS ({currentTrip.liveGps?.progressPercent || 0}%)
                   </button>
                 )}
               </div>
@@ -411,7 +438,7 @@ export default function DriverPortal({ user }) {
         <div className="lg:col-span-2 bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden flex flex-col">
           <div className="p-4 border-b flex flex-wrap justify-between items-center gap-2 bg-slate-50">
             <span className="font-bold text-sm flex items-center gap-1.5">
-              <MapPin size={16} className="text-blue-600" /> Truck Route on Map & Road Check
+              <MapPin size={16} className="text-blue-600" /> Truck Route on Map &amp; Road Check
             </span>
             <div className="flex flex-wrap items-center gap-2 text-xs">
               <span
@@ -423,7 +450,7 @@ export default function DriverPortal({ user }) {
                       : 'bg-rose-100 text-rose-800'
                 }`}
               >
-                {roadStatus === 'ROAD_OK' ? 'Road is Clear' : roadStatus === 'CAUTION_BYPASS' ? 'Bypass Route Used (Height / Turn Limit)' : 'Overload Warning'}
+                {roadStatus === 'ROAD_OK' ? 'Road is Clear' : roadStatus === 'CAUTION_BYPASS' ? 'Bypass Route Used (Bridge / Turn Limit)' : 'Overload Warning'}
               </span>
               <span className="text-slate-600">
                 <b>{currentTrip?.distanceKm} km</b> &bull; <b>{currentTrip?.grossVehicleWeightTons}T</b>
@@ -488,6 +515,34 @@ export default function DriverPortal({ user }) {
             )}
           </div>
         </div>
+      </div>
+
+      {/* Completed Trips & Driver Earnings History */}
+      <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
+        <div className="p-4 border-b font-bold text-slate-900 text-sm flex items-center justify-between">
+          <span>Completed Trips &amp; Earnings History 💵</span>
+          <span className="text-emerald-700 font-extrabold">Total Earned: ₹{totalDriverEarnings.toLocaleString('en-IN')}</span>
+        </div>
+        {completedTrips.length === 0 ? (
+          <p className="p-6 text-center text-xs text-slate-500">
+            No Owner-approved completed trips yet. Complete a trip and wait for your Owner&apos;s approval to see earnings here.
+          </p>
+        ) : (
+          <div className="divide-y divide-slate-100">
+            {completedTrips.map((t) => (
+              <div key={t._id} className="p-4 flex flex-wrap justify-between items-center gap-3 text-xs">
+                <div>
+                  <p className="font-mono font-bold text-blue-700">{t.tripCode} &bull; {t.vehicle?.registrationNumber}</p>
+                  <p className="text-slate-600">{t.origin?.name} &rarr; {t.destination?.name} ({t.distanceKm} km)</p>
+                </div>
+                <div className="text-right">
+                  <p className="font-extrabold text-emerald-600 text-sm">+ ₹{(t.financials?.driverEarning || 0).toLocaleString('en-IN')}</p>
+                  <p className="text-[11px] text-slate-400">Approved ✅</p>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
     </div>
   );

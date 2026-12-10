@@ -11,6 +11,8 @@ const notificationSchema = new mongoose.Schema({
       'sobriety_alert',
       'sobriety_verified',
       'trip_started',
+      'trip_approval_requested',
+      'trip_approved',
       'trip_completed',
       'invoice_sent'
     ],

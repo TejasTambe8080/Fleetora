@@ -10,10 +10,11 @@ const { sendInvoicePdfEmail, sendPaymentConfirmationEmail } = require('../utils/
 
 const AI_URL = process.env.AI_SERVICE_URL || 'http://localhost:8000';
 
-// READ owner's invoices
+// READ owner's invoices (includes Owner's business name & logo)
 router.get('/', protect, authorizeRoles('owner'), async (req, res) => {
   try {
     const invoices = await Invoice.find({ owner: req.user._id })
+      .populate('owner', 'name companyName businessAddress businessPhone businessGstin businessLogo phone')
       .populate('party', 'name partyType phone email gstin address')
       .populate('vehicle', 'registrationNumber modelName')
       .sort({ createdAt: -1 });
@@ -103,6 +104,7 @@ router.post('/', protect, authorizeRoles('owner'), async (req, res) => {
     await party.save();
 
     const populated = await Invoice.findById(invoice._id)
+      .populate('owner', 'name companyName businessAddress businessPhone businessGstin businessLogo phone')
       .populate('party', 'name partyType phone email gstin address')
       .populate('vehicle', 'registrationNumber modelName');
 
@@ -169,6 +171,7 @@ router.post('/:id/payments', protect, authorizeRoles('owner'), async (req, res) 
 router.get('/:id/pdf', protect, authorizeRoles('owner'), async (req, res) => {
   try {
     const invoice = await Invoice.findOne({ _id: req.params.id, owner: req.user._id })
+      .populate('owner', 'name companyName businessAddress businessPhone businessGstin businessLogo phone')
       .populate('party', 'name partyType phone email gstin address')
       .populate('vehicle', 'registrationNumber modelName');
     if (!invoice) return res.status(404).json({ error: 'Invoice not found' });
@@ -186,6 +189,7 @@ router.get('/:id/pdf', protect, authorizeRoles('owner'), async (req, res) => {
 router.post('/:id/send-email', protect, authorizeRoles('owner'), async (req, res) => {
   try {
     const invoice = await Invoice.findOne({ _id: req.params.id, owner: req.user._id })
+      .populate('owner', 'name companyName businessAddress businessPhone businessGstin businessLogo phone')
       .populate('party', 'name partyType phone email gstin address')
       .populate('vehicle', 'registrationNumber modelName');
     if (!invoice) return res.status(404).json({ error: 'Invoice not found' });

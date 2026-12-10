@@ -88,6 +88,7 @@ const tripSchema = new mongoose.Schema({
   expenses: [tripExpenseSchema],
   financials: {
     freightRevenue: { type: Number, default: 0 },
+    driverEarning: { type: Number, default: 0 },
     paymentReceived: { type: Number, default: 0 },
     predictedFuelLiters: { type: Number, default: 0 },
     predictedFuelCost: { type: Number, default: 0 },
@@ -95,9 +96,11 @@ const tripSchema = new mongoose.Schema({
     loggedExpensesTotal: { type: Number, default: 0 },
     estimatedNetProfit: { type: Number, default: 0 }
   },
+  approvedAt: { type: Date },
+  approvedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
   status: {
     type: String,
-    enum: ['Assigned', 'Blocked-Safety', 'In-Transit', 'Delivered'],
+    enum: ['Assigned', 'Blocked-Safety', 'In-Transit', 'Pending-Approval', 'Delivered'],
     default: 'Assigned'
   }
 }, { timestamps: true });

@@ -28,23 +28,28 @@ function serializeUser(user, token) {
     name: user.name,
     email: user.email,
     role: user.role,
+    owner: user.owner,
+    businessId: user.businessId || user.owner || user._id,
     phone: user.phone,
     licenseNumber: user.licenseNumber,
     companyName: user.companyName,
+    businessAddress: user.businessAddress,
+    businessPhone: user.businessPhone,
+    businessGstin: user.businessGstin,
+    businessLogo: user.businessLogo,
     isEmailVerified: Boolean(user.isEmailVerified),
     ...(token ? { token } : {})
   };
 }
 
-// @route POST /api/auth/register
+// @route POST /api/auth/register (Public registration is Business Owner only; Drivers are created by Owners)
 router.post('/register', async (req, res) => {
   try {
-    const { name, email, password, role, phone, licenseNumber, companyName } = req.body;
+    const { name, email, password, phone, companyName, businessAddress, businessPhone, businessGstin } = req.body;
     if (!name || !email || !password || password.length < 6) {
       return res.status(400).json({ error: 'Name, valid email, and password (min 6 chars) are required' });
     }
 
-    const normalizedRole = role === 'driver' ? 'driver' : 'owner';
     const normalizedEmail = String(email).trim().toLowerCase();
     const existing = await User.findOne({ email: normalizedEmail });
     if (existing) {
@@ -56,21 +61,26 @@ router.post('/register', async (req, res) => {
       name: String(name).trim(),
       email: normalizedEmail,
       password,
-      role: normalizedRole,
+      role: 'owner',
       phone,
-      licenseNumber,
-      companyName,
+      companyName: companyName || 'Fleetora Logistics Pvt. Ltd.',
+      businessAddress: businessAddress || 'Pune-Nashik Highway, Pimpri, Pune, Maharashtra',
+      businessPhone: businessPhone || phone || '+91 98220 11223',
+      businessGstin: businessGstin || '',
       isEmailVerified: false,
       emailVerificationOtp: otp,
       emailVerificationExpires: new Date(Date.now() + 15 * 60 * 1000)
     });
+
+    user.businessId = user._id;
+    await user.save();
 
     let verificationEmailSent = false;
     try {
       const mailRes = await sendRegistrationVerificationEmail({
         to: user.email,
         name: user.name,
-        role: user.role,
+        role: 'owner',
         otp
       });
       verificationEmailSent = Boolean(mailRes.sent);
@@ -79,15 +89,20 @@ router.post('/register', async (req, res) => {
     }
 
     res.status(201).json({
-      ...serializeUser(user, generateToken(user._id, user.role)),
-      verificationEmailSent
+      requiresVerification: true,
+      email: user.email,
+      name: user.name,
+      verificationEmailSent,
+      message: verificationEmailSent
+        ? `Account created! Enter the 6-digit verification code sent to ${user.email} to log in.`
+        : 'Account created! Verify your email with the OTP code to log in.'
     });
   } catch (err) {
     res.status(400).json({ error: err.message });
   }
 });
 
-// @route POST /api/auth/verify-email
+// @route POST /api/auth/verify-email (Verifies OTP and logs user in)
 router.post('/verify-email', async (req, res) => {
   try {
     const { email, otp } = req.body;
@@ -99,14 +114,17 @@ router.post('/verify-email', async (req, res) => {
     if (!user) return res.status(404).json({ error: 'Account not found' });
 
     if (user.isEmailVerified) {
-      return res.json({ message: 'Email is already verified', isEmailVerified: true });
+      return res.json({
+        message: 'Email already verified',
+        ...serializeUser(user, generateToken(user._id, user.role))
+      });
     }
 
     if (!user.emailVerificationOtp || user.emailVerificationOtp !== String(otp).trim()) {
       return res.status(400).json({ error: 'Invalid verification code' });
     }
     if (!user.emailVerificationExpires || user.emailVerificationExpires < new Date()) {
-      return res.status(400).json({ error: 'Verification code expired. Request a new code.' });
+      return res.status(400).json({ error: 'Verification code expired. Click Resend Code.' });
     }
 
     user.isEmailVerified = true;
@@ -114,17 +132,23 @@ router.post('/verify-email', async (req, res) => {
     user.emailVerificationExpires = undefined;
     await user.save();
 
-    res.json({ message: 'Email verified successfully', isEmailVerified: true });
+    res.json({
+      message: 'Email verified successfully!',
+      ...serializeUser(user, generateToken(user._id, user.role))
+    });
   } catch (err) {
     res.status(400).json({ error: err.message });
   }
 });
 
-// @route POST /api/auth/resend-verification
-router.post('/resend-verification', protect, async (req, res) => {
+// @route POST /api/auth/resend-verification (Works by email or authenticated user)
+router.post('/resend-verification', async (req, res) => {
   try {
-    const user = await User.findById(req.user._id).select('+emailVerificationOtp +emailVerificationExpires');
-    if (!user) return res.status(404).json({ error: 'User not found' });
+    const emailInput = String(req.body?.email || '').trim().toLowerCase();
+    if (!emailInput) return res.status(400).json({ error: 'Email address is required' });
+
+    const user = await User.findOne({ email: emailInput }).select('+emailVerificationOtp +emailVerificationExpires');
+    if (!user) return res.status(404).json({ error: 'Account not found' });
     if (user.isEmailVerified) {
       return res.json({ message: 'Email is already verified', isEmailVerified: true });
     }
@@ -215,7 +239,7 @@ router.post('/reset-password', async (req, res) => {
   }
 });
 
-// @route POST /api/auth/login
+// @route POST /api/auth/login (Requires verified email for Owners; Owner-invited Drivers are pre-verified)
 router.post('/login', async (req, res) => {
   try {
     const { email, password } = req.body;
@@ -223,10 +247,19 @@ router.post('/login', async (req, res) => {
       return res.status(400).json({ error: 'Email and password are required' });
     }
     const user = await User.findOne({ email: String(email).trim().toLowerCase() });
-    if (user && (await user.matchPassword(password))) {
-      return res.json(serializeUser(user, generateToken(user._id, user.role)));
+    if (!user || !(await user.matchPassword(password))) {
+      return res.status(401).json({ error: 'Invalid email or password' });
     }
-    res.status(401).json({ error: 'Invalid email or password' });
+
+    if (!user.isEmailVerified) {
+      return res.status(403).json({
+        error: 'Please verify your email address with the OTP code before signing in.',
+        requiresVerification: true,
+        email: user.email
+      });
+    }
+
+    return res.json(serializeUser(user, generateToken(user._id, user.role)));
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -237,7 +270,7 @@ router.get('/me', protect, async (req, res) => {
   res.json(req.user);
 });
 
-// @route PUT /api/auth/profile
+// @route PUT /api/auth/profile (Includes Owner Business Name, Address, GSTIN, Phone & Logo)
 router.put('/profile', protect, async (req, res) => {
   try {
     const user = await User.findById(req.user._id);
@@ -245,8 +278,12 @@ router.put('/profile', protect, async (req, res) => {
 
     if (req.body.name) user.name = String(req.body.name).trim();
     if (req.body.phone !== undefined) user.phone = String(req.body.phone).trim();
-    if (user.role === 'owner' && req.body.companyName !== undefined) {
-      user.companyName = String(req.body.companyName).trim();
+    if (user.role === 'owner') {
+      if (req.body.companyName !== undefined) user.companyName = String(req.body.companyName).trim();
+      if (req.body.businessAddress !== undefined) user.businessAddress = String(req.body.businessAddress).trim();
+      if (req.body.businessPhone !== undefined) user.businessPhone = String(req.body.businessPhone).trim();
+      if (req.body.businessGstin !== undefined) user.businessGstin = String(req.body.businessGstin).trim().toUpperCase();
+      if (req.body.businessLogo !== undefined) user.businessLogo = String(req.body.businessLogo);
     }
     if (user.role === 'driver' && req.body.licenseNumber !== undefined) {
       user.licenseNumber = String(req.body.licenseNumber).trim();
@@ -349,11 +386,11 @@ router.post('/test-gemini', protect, authorizeRoles('owner'), async (req, res) =
   }
 });
 
-// @route GET /api/auth/drivers (List registered drivers with live trip counts)
+// @route GET /api/auth/drivers (Strictly scoped to Owner's own drivers)
 router.get('/drivers', protect, authorizeRoles('owner'), async (req, res) => {
   try {
     const [drivers, trips] = await Promise.all([
-      User.find({ role: 'driver' }).select('-password -preferences').sort({ createdAt: -1 }),
+      User.find({ role: 'driver', owner: req.user._id }).select('-password -preferences').sort({ createdAt: -1 }),
       Trip.find({ owner: req.user._id }).select('driver status sobrietyCheck.status')
     ]);
 

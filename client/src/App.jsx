@@ -4,6 +4,7 @@ import LandingPage from './pages/LandingPage';
 import AuthPage from './pages/AuthPage';
 import Vehicles from './pages/Vehicles';
 import Parties from './pages/Parties';
+import DriversManagement from './pages/DriversManagement';
 import InvoicesLedger from './pages/InvoicesLedger';
 import RoutePlanner from './pages/RoutePlanner';
 import DriverPortal from './pages/DriverPortal';
@@ -18,6 +19,7 @@ import {
   LayoutDashboard,
   Truck,
   Users,
+  UserPlus,
   FileText,
   MapPin,
   BrainCircuit,
@@ -41,7 +43,9 @@ import {
 const DEFAULT_SUMMARY = {
   totalVehicles: 0,
   totalDrivers: 0,
+  totalCustomers: 0,
   activeTrips: 0,
+  pendingApprovals: 0,
   completedTrips: 0,
   safetyAlerts: 0,
   totalRevenue: 0,
@@ -59,6 +63,7 @@ const DEFAULT_SUMMARY = {
   geminiEnabled: false,
   vehicles: [],
   drivers: [],
+  customers: [],
   recentTrips: []
 };
 
@@ -100,14 +105,17 @@ export default function App() {
       const d = res.data || {};
       let vehiclesList = Array.isArray(d.vehicles) ? d.vehicles : null;
       let driversList = Array.isArray(d.drivers) ? d.drivers : null;
+      let customersList = Array.isArray(d.customers) ? d.customers : null;
 
-      if (!vehiclesList || !driversList) {
-        const [vRes, dRes] = await Promise.all([
+      if (!vehiclesList || !driversList || !customersList) {
+        const [vRes, dRes, cRes] = await Promise.all([
           vehiclesList ? Promise.resolve({ data: vehiclesList }) : nodeApi.get('/vehicles').catch(() => ({ data: [] })),
-          driversList ? Promise.resolve({ data: driversList }) : nodeApi.get('/auth/drivers').catch(() => ({ data: [] }))
+          driversList ? Promise.resolve({ data: driversList }) : nodeApi.get('/drivers').catch(() => ({ data: [] })),
+          customersList ? Promise.resolve({ data: customersList }) : nodeApi.get('/parties?partyType=Customer').catch(() => ({ data: [] }))
         ]);
         vehiclesList = vRes.data || [];
         driversList = dRes.data || [];
+        customersList = cRes.data || [];
       }
 
       setSummary({
@@ -115,9 +123,11 @@ export default function App() {
         ...d,
         vehicles: vehiclesList,
         drivers: driversList,
+        customers: customersList,
         recentTrips: Array.isArray(d.recentTrips) ? d.recentTrips : [],
         totalDrivers: d.totalDrivers ?? driversList.length,
         totalVehicles: d.totalVehicles ?? vehiclesList.length,
+        totalCustomers: d.totalCustomers ?? customersList.length,
         khatabook: {
           ...DEFAULT_SUMMARY.khatabook,
           ...(d.khatabook || {}),
@@ -158,7 +168,18 @@ export default function App() {
       setActionMsg(data.message || 'Camera check request sent to driver.');
       loadSummary();
     } catch (err) {
-      setActionMsg(err.response?.data?.error || 'Could not send request. Restart the backend server if needed.');
+      setActionMsg(err.response?.data?.error || 'Could not send request.');
+    }
+  };
+
+  const handleApproveTrip = async (tripId) => {
+    setActionMsg('');
+    try {
+      const { data } = await nodeApi.post(`/trips/${tripId}/approve`);
+      setActionMsg(`Trip ${data.tripCode} approved & completed!`);
+      loadSummary();
+    } catch (err) {
+      setActionMsg(err.response?.data?.error || 'Could not approve trip.');
     }
   };
 
@@ -189,6 +210,7 @@ export default function App() {
 
   const ownerNavItems = [
     { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
+    { id: 'drivers', label: 'My Drivers (Invite/CRUD)', icon: UserPlus },
     { id: 'safety', label: 'Driver Camera Check', icon: Camera },
     { id: 'routes', label: 'Assign Trip & Map Route', icon: MapPin },
     { id: 'khatabook', label: 'Khata & Trip Expenses', icon: BookOpen },
@@ -198,7 +220,7 @@ export default function App() {
     { id: 'telemetry', label: 'Live Truck Location', icon: Navigation },
     { id: 'ai', label: 'AI Tools & Datasets', icon: BrainCircuit },
     { id: 'evaluation', label: 'Model Accuracy Report', icon: BarChart3 },
-    { id: 'settings', label: 'Settings', icon: Settings }
+    { id: 'settings', label: 'Business & Settings', icon: Settings }
   ];
 
   const driverNavItems = [
@@ -213,10 +235,10 @@ export default function App() {
   const recentTrips = summary.recentTrips || [];
   const driversList = summary.drivers || [];
   const vehiclesList = summary.vehicles || [];
+  const customersList = summary.customers || [];
 
   return (
     <div className="min-h-screen flex bg-slate-50 text-slate-900">
-      {/* Mobile Backdrop */}
       {sidebarOpen && (
         <div
           onClick={() => setSidebarOpen(false)}
@@ -224,7 +246,7 @@ export default function App() {
         />
       )}
 
-      {/* Toggleable Left Sidebar (Desktop & Mobile) */}
+      {/* Toggleable Left Sidebar */}
       <aside
         className={`fixed lg:static inset-y-0 left-0 z-50 bg-slate-900 text-slate-100 flex flex-col shrink-0 transition-all duration-200 overflow-hidden no-print ${
           sidebarOpen ? 'w-64 translate-x-0' : 'w-0 -translate-x-full lg:w-0'
@@ -233,13 +255,17 @@ export default function App() {
         <div className="w-64 flex flex-col h-full">
           <div className="px-5 py-4 border-b border-slate-800 flex items-center justify-between">
             <div className="flex items-center gap-2.5">
-              <div className="bg-blue-600 p-2 rounded-lg">
-                <Truck size={18} className="text-white" />
-              </div>
-              <div>
-                <h1 className="text-base font-extrabold tracking-tight text-white">Fleetora</h1>
-                <p className="text-[11px] text-slate-400">
-                  {user.role === 'owner' ? 'Owner Workspace' : 'Driver Portal'}
+              {user.businessLogo ? (
+                <img src={user.businessLogo} alt="Logo" className="w-8 h-8 rounded-lg object-contain bg-white p-0.5" />
+              ) : (
+                <div className="bg-blue-600 p-2 rounded-lg">
+                  <Truck size={18} className="text-white" />
+                </div>
+              )}
+              <div className="min-w-0">
+                <h1 className="text-base font-extrabold tracking-tight text-white truncate">Fleetora</h1>
+                <p className="text-[11px] text-slate-400 truncate">
+                  {user.companyName || (user.role === 'owner' ? 'Owner Workspace' : 'Driver Portal')}
                 </p>
               </div>
             </div>
@@ -316,7 +342,7 @@ export default function App() {
             <div className="min-w-0">
               <h2 className="text-sm sm:text-base font-bold text-slate-900 truncate">{currentTabTitle}</h2>
               <p className="text-[11px] sm:text-xs text-slate-500 truncate">
-                {user.role === 'owner' ? user.companyName || 'Fleetora Transport' : `License: ${user.licenseNumber || 'Verified'}`}
+                {user.companyName || 'Fleetora Transport'} &bull; {user.role === 'owner' ? 'Business Owner' : `Driver (${user.licenseNumber || 'Verified'})`}
               </p>
             </div>
           </div>
@@ -357,7 +383,7 @@ export default function App() {
                         onClick={() => navigateTo('settings')}
                         className="shrink-0 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-200"
                       >
-                        {summary.geminiEnabled ? 'Settings' : 'Add Gemini Key'}
+                        Business &amp; Logo
                       </button>
                     </div>
                   )}
@@ -368,7 +394,7 @@ export default function App() {
                     </div>
                   )}
 
-                  {/* Simple Account & Khatabook Summary Cards */}
+                  {/* Account & Khatabook Summary Cards */}
                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
                     <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-xs">
                       <p className="text-xs text-slate-500 uppercase font-bold flex items-center gap-1">
@@ -391,7 +417,7 @@ export default function App() {
                     </div>
 
                     <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-xs">
-                      <p className="text-xs text-slate-500 uppercase font-bold">Trip Income & Profit</p>
+                      <p className="text-xs text-slate-500 uppercase font-bold">Trip Income &amp; Profit</p>
                       <p className="text-2xl font-extrabold text-slate-900 mt-1">
                         ₹{(summary.khatabook?.totalTripEarnings || 0).toLocaleString('en-IN')}
                       </p>
@@ -401,27 +427,29 @@ export default function App() {
                     </div>
 
                     <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-xs">
-                      <p className="text-xs text-slate-500 uppercase font-bold">Trips & Driver Safety</p>
+                      <p className="text-xs text-slate-500 uppercase font-bold">Trips &amp; Approvals</p>
                       <p className="text-2xl font-extrabold text-blue-600 mt-1">
-                        {summary.activeTrips || 0} Running <span className="text-sm text-slate-500">/ {summary.completedTrips || 0} Done</span>
+                        {summary.activeTrips || 0} Active <span className="text-sm text-slate-500">/ {summary.completedTrips || 0} Done</span>
                       </p>
-                      <p className="text-xs text-amber-600 mt-1 font-semibold">{summary.safetyAlerts || 0} Unsafe Driver Alert(s)</p>
+                      <p className="text-xs text-amber-600 mt-1 font-semibold">
+                        {summary.pendingApprovals || 0} Pending Approval &bull; {summary.safetyAlerts || 0} Safety Alert(s)
+                      </p>
                     </div>
                   </div>
 
-                  {/* Recent Trips & Driver Camera AI Predictions */}
+                  {/* Recent Trips + Owner Approvals + Driver Camera Results */}
                   <div className="bg-white p-5 sm:p-6 rounded-xl border border-slate-200 shadow-xs">
                     <div className="flex flex-wrap justify-between items-center gap-2 mb-4">
                       <div>
-                        <h3 className="font-bold text-slate-900">Recent Trips & Driver Camera Results</h3>
-                        <p className="text-xs text-slate-500">Ask a driver to open their camera and check whether they are sober and alert</p>
+                        <h3 className="font-bold text-slate-900">Recent Trips, Camera Results &amp; Approvals</h3>
+                        <p className="text-xs text-slate-500">Ask drivers to open camera or approve finished deliveries</p>
                       </div>
                       <div className="flex flex-wrap gap-2">
                         <button
                           onClick={() => navigateTo('safety')}
                           className="px-3.5 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold transition"
                         >
-                          Open Driver Safety Tab
+                          📸 Driver Safety Tab
                         </button>
                         <button
                           onClick={() => navigateTo('routes')}
@@ -448,11 +476,6 @@ export default function App() {
                               </p>
                             </div>
                             <div className="flex flex-wrap items-center gap-2 text-xs">
-                              {t.sobrietyCheck?.facialExpression && t.sobrietyCheck.facialExpression !== 'Not Scanned' && (
-                                <span className="px-2.5 py-1 rounded-full bg-slate-100 text-slate-700 font-medium">
-                                  {t.sobrietyCheck.facialExpression}
-                                </span>
-                              )}
                               {t.sobrietyCheck?.status === 'Sober' && (
                                 <span className="px-2.5 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 font-bold flex items-center gap-1">
                                   <ShieldCheck size={14} /> Sober ({Math.round((t.sobrietyCheck.confidence || 0) * 100)}%)
@@ -468,7 +491,16 @@ export default function App() {
                                   {t.cameraRequest?.pending ? 'Camera Requested' : 'Waiting for Camera'}
                                 </span>
                               )}
-                              {t.status !== 'Delivered' && (
+                              {t.status === 'Pending-Approval' && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleApproveTrip(t._id)}
+                                  className="px-3 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold"
+                                >
+                                  ✅ Approve Trip
+                                </button>
+                              )}
+                              {t.status !== 'Delivered' && t.status !== 'Pending-Approval' && (
                                 <button
                                   type="button"
                                   onClick={() => handleRequestCamera(t._id)}
@@ -485,28 +517,28 @@ export default function App() {
                     )}
                   </div>
 
-                  {/* Registered Drivers & Vehicles Overview on Dashboard */}
-                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-                    <div className="bg-white p-5 sm:p-6 rounded-xl border border-slate-200 shadow-xs space-y-4">
+                  {/* Drivers, Vehicles & Existing Customers Overview */}
+                  <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+                    <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-xs space-y-4">
                       <div className="flex justify-between items-center">
                         <h3 className="font-bold text-slate-900 flex items-center gap-2 text-sm">
-                          <Users size={16} className="text-blue-600" /> Drivers List ({summary.totalDrivers || driversList.length})
+                          <UserPlus size={16} className="text-blue-600" /> My Drivers ({summary.totalDrivers || driversList.length})
                         </h3>
-                        <button onClick={() => navigateTo('routes')} className="text-xs font-semibold text-blue-600 hover:underline">
-                          Assign Trip
+                        <button onClick={() => navigateTo('drivers')} className="text-xs font-semibold text-blue-600 hover:underline">
+                          + Add / Edit
                         </button>
                       </div>
                       {driversList.length === 0 ? (
-                        <p className="text-xs text-slate-500">No drivers registered yet.</p>
+                        <p className="text-xs text-slate-500">No drivers invited yet.</p>
                       ) : (
                         <div className="divide-y divide-slate-100">
                           {driversList.map((d) => (
-                            <div key={d._id} className="py-2.5 flex flex-wrap justify-between items-center gap-2 text-xs">
-                              <div>
-                                <p className="font-bold text-slate-800">{d.name}</p>
-                                <p className="text-slate-500">License: {d.licenseNumber || 'N/A'} &bull; {d.email}</p>
+                            <div key={d._id} className="py-2.5 flex justify-between items-center gap-2 text-xs">
+                              <div className="min-w-0">
+                                <p className="font-bold text-slate-800 truncate">{d.name}</p>
+                                <p className="text-slate-500 truncate">{d.email}</p>
                               </div>
-                              <span className="text-slate-600 flex items-center gap-1 font-medium">
+                              <span className="text-slate-600 flex items-center gap-1 font-medium shrink-0">
                                 <Phone size={12} className="text-slate-400" /> {d.phone}
                               </span>
                             </div>
@@ -515,13 +547,13 @@ export default function App() {
                       )}
                     </div>
 
-                    <div className="bg-white p-5 sm:p-6 rounded-xl border border-slate-200 shadow-xs space-y-4">
+                    <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-xs space-y-4">
                       <div className="flex justify-between items-center">
                         <h3 className="font-bold text-slate-900 flex items-center gap-2 text-sm">
                           <Truck size={16} className="text-blue-600" /> My Vehicles ({summary.totalVehicles || vehiclesList.length})
                         </h3>
                         <button onClick={() => navigateTo('vehicles')} className="text-xs font-semibold text-blue-600 hover:underline">
-                          Manage Vehicles
+                          + Add / Manage
                         </button>
                       </div>
                       {vehiclesList.length === 0 ? (
@@ -529,19 +561,47 @@ export default function App() {
                       ) : (
                         <div className="divide-y divide-slate-100">
                           {vehiclesList.map((v) => (
-                            <div key={v._id} className="py-2.5 flex flex-wrap justify-between items-center gap-2 text-xs">
-                              <div>
-                                <p className="font-bold text-slate-800">
+                            <div key={v._id} className="py-2.5 flex justify-between items-center gap-2 text-xs">
+                              <div className="min-w-0">
+                                <p className="font-bold text-slate-800 truncate">
                                   <span className="font-mono text-blue-700">{v.registrationNumber}</span> &bull; {v.modelName}
                                 </p>
                                 <p className="text-slate-500">
-                                  Height: {v.dimensions?.heightMeters}m &bull; Length: {v.dimensions?.lengthMeters}m &bull; Max Load: {v.weightSpecs?.maxPayloadTons}T
+                                  H: {v.dimensions?.heightMeters}m &bull; L: {v.dimensions?.lengthMeters}m &bull; {v.weightSpecs?.maxPayloadTons}T
                                 </p>
                               </div>
-                              <span className={`px-2.5 py-0.5 rounded-full font-semibold ${
+                              <span className={`px-2 py-0.5 rounded-full font-semibold shrink-0 ${
                                 v.status === 'Available' ? 'bg-emerald-50 text-emerald-700' : 'bg-blue-50 text-blue-700'
                               }`}>
                                 {v.status}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-xs space-y-4">
+                      <div className="flex justify-between items-center">
+                        <h3 className="font-bold text-slate-900 flex items-center gap-2 text-sm">
+                          <Users size={16} className="text-blue-600" /> Existing Customers ({summary.totalCustomers || customersList.length})
+                        </h3>
+                        <button onClick={() => navigateTo('parties')} className="text-xs font-semibold text-blue-600 hover:underline">
+                          + Add Customer
+                        </button>
+                      </div>
+                      {customersList.length === 0 ? (
+                        <p className="text-xs text-slate-500">No customers added yet.</p>
+                      ) : (
+                        <div className="divide-y divide-slate-100">
+                          {customersList.map((c) => (
+                            <div key={c._id} className="py-2.5 flex justify-between items-center gap-2 text-xs">
+                              <div className="min-w-0">
+                                <p className="font-bold text-slate-800 truncate">{c.name}</p>
+                                <p className="text-slate-500 truncate">{c.phone} &bull; {c.address}</p>
+                              </div>
+                              <span className="font-bold text-rose-600 shrink-0">
+                                Due: ₹{(c.pendingBalance || 0).toLocaleString('en-IN')}
                               </span>
                             </div>
                           ))}
@@ -552,6 +612,7 @@ export default function App() {
                 </div>
               )}
 
+              {activeTab === 'drivers' && <DriversManagement />}
               {activeTab === 'safety' && <DriverSafetyCheck />}
               {activeTab === 'routes' && <RoutePlanner />}
               {activeTab === 'khatabook' && <KhatabookLedger userRole="owner" />}

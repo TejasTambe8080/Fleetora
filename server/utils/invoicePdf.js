@@ -1,7 +1,7 @@
 const PDFDocument = require('pdfkit');
 
 /**
- * Generates a formatted GST Tax Invoice PDF buffer for download or email attachment.
+ * Generates a formatted GST Tax Invoice PDF buffer with Owner's business name, details, and optional logo.
  */
 function buildInvoicePdfBuffer(invoice) {
   return new Promise((resolve, reject) => {
@@ -13,23 +13,43 @@ function buildInvoicePdfBuffer(invoice) {
     doc.on('error', reject);
 
     const formatInr = (val) => `Rs. ${Number(val || 0).toLocaleString('en-IN')}`;
+    const owner = invoice.owner || {};
+    const bizName = (owner.companyName || 'FLEETORA LOGISTICS & TRADERS').toUpperCase();
+    const bizAddress = owner.businessAddress || 'Pune-Nashik Highway, Pimpri, Pune, Maharashtra - 411018';
+    const bizGstin = owner.businessGstin || '27AABCF1429B1Z5';
+    const bizPhone = owner.businessPhone || owner.phone || '+91 98220 11223';
 
     // Header banner
-    doc.rect(45, 45, 505, 72).fill('#0f172a');
-    doc.fillColor('#ffffff').font('Helvetica-Bold').fontSize(20).text('FLEETORA LOGISTICS & TRADERS', 62, 62);
-    doc.fillColor('#cbd5e1').font('Helvetica').fontSize(9)
-      .text('Pune-Nashik Highway, Pimpri, Pune, Maharashtra - 411018', 62, 87)
-      .text('GSTIN: 27AABCF1429B1Z5 | Phone: +91 98220 11223', 62, 99);
+    doc.rect(45, 45, 505, 78).fill('#0f172a');
 
-    doc.fillColor('#818cf8').font('Helvetica-Bold').fontSize(12)
-      .text(`${(invoice.invoiceType || 'Sales').toUpperCase()} TAX INVOICE`, 360, 62, { width: 175, align: 'right' });
+    let textLeftX = 62;
+    if (owner.businessLogo && String(owner.businessLogo).startsWith('data:image/')) {
+      try {
+        const b64 = owner.businessLogo.split(',')[1];
+        if (b64) {
+          const imgBuf = Buffer.from(b64, 'base64');
+          doc.image(imgBuf, 58, 56, { fit: [48, 48] });
+          textLeftX = 116;
+        }
+      } catch {
+        // Ignore unsupported image format cleanly
+      }
+    }
+
+    doc.fillColor('#ffffff').font('Helvetica-Bold').fontSize(17).text(bizName, textLeftX, 58, { width: 255 });
+    doc.fillColor('#cbd5e1').font('Helvetica').fontSize(8.5)
+      .text(bizAddress, textLeftX, 82, { width: 255 })
+      .text(`GSTIN: ${bizGstin} | Phone: ${bizPhone}`, textLeftX, 102, { width: 255 });
+
+    doc.fillColor('#93c5fd').font('Helvetica-Bold').fontSize(11)
+      .text(`${(invoice.invoiceType || 'Sales').toUpperCase()} TAX INVOICE`, 375, 58, { width: 160, align: 'right' });
     doc.fillColor('#ffffff').font('Helvetica-Bold').fontSize(11)
-      .text(invoice.invoiceNumber, 360, 80, { width: 175, align: 'right' });
-    doc.fillColor('#cbd5e1').font('Helvetica').fontSize(9)
-      .text(`Date: ${new Date(invoice.createdAt || Date.now()).toLocaleDateString('en-IN')}`, 360, 96, { width: 175, align: 'right' });
+      .text(invoice.invoiceNumber, 375, 76, { width: 160, align: 'right' });
+    doc.fillColor('#cbd5e1').font('Helvetica').fontSize(8.5)
+      .text(`Date: ${new Date(invoice.createdAt || Date.now()).toLocaleDateString('en-IN')}`, 375, 94, { width: 160, align: 'right' });
 
     // Party & Dispatch info box
-    const infoTop = 135;
+    const infoTop = 140;
     doc.roundedRect(45, infoTop, 505, 84, 6).fillAndStroke('#f8fafc', '#e2e8f0');
 
     doc.fillColor('#64748b').font('Helvetica-Bold').fontSize(8)
@@ -51,7 +71,7 @@ function buildInvoicePdfBuffer(invoice) {
       .text(`AI Credit Risk: ${invoice.aiRiskAssessment?.riskLevel || 'Low'}`, 330, infoTop + 60, { width: 205, align: 'right' });
 
     // Items table header
-    let y = 240;
+    let y = 244;
     doc.rect(45, y, 505, 24).fill('#e2e8f0');
     doc.fillColor('#1e293b').font('Helvetica-Bold').fontSize(9)
       .text('#', 55, y + 7, { width: 25 })
@@ -102,7 +122,7 @@ function buildInvoicePdfBuffer(invoice) {
     doc.moveTo(45, footerY).lineTo(550, footerY).strokeColor('#cbd5e1').stroke();
     doc.fillColor('#64748b').font('Helvetica').fontSize(8.5)
       .text('Customer / Site Receiver Signature', 45, footerY + 12)
-      .text('Authorized Signatory — Fleetora ERP', 360, footerY + 12, { width: 190, align: 'right' });
+      .text(`Authorized Signatory — ${owner.companyName || 'Fleetora'}`, 330, footerY + 12, { width: 220, align: 'right' });
 
     doc.end();
   });

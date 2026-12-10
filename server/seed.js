@@ -24,13 +24,21 @@ async function seed() {
     role: 'owner',
     phone: '+91 98220 11223',
     companyName: 'Fleetora Logistics Pvt. Ltd.',
+    businessAddress: 'Pune-Nashik Highway, Pimpri, Pune, Maharashtra - 411018',
+    businessPhone: '+91 98220 11223',
+    businessGstin: '27AABCF1429B1Z5',
     isEmailVerified: true
   });
+  owner.businessId = owner._id;
+  await owner.save();
 
   const driver = await upsertUser('driver@fleetora.demo', {
     name: 'Ramesh Patil',
     password: 'Fleetora2026!',
     role: 'driver',
+    owner: owner._id,
+    businessId: owner._id,
+    companyName: owner.companyName,
     phone: '+91 98220 44556',
     licenseNumber: 'MH14-2023004511',
     isEmailVerified: true
@@ -181,6 +189,7 @@ async function seed() {
         ],
         financials: {
           freightRevenue: 18000,
+          driverEarning: 2200,
           paymentReceived: 8000,
           predictedFuelLiters: 14.2,
           predictedFuelCost: 1306,
